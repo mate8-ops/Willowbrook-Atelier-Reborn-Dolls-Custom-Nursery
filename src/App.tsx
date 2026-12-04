@@ -17,6 +17,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -143,7 +144,9 @@ const INFO_PAGE_IDS: InfoPageId[] = [
 
 const EASE_EDITORIAL: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const DRAFT_STORAGE_KEY = 'willowbrook_pending_reg';
-const CATALOG_CACHE_KEY = 'willowbrook_catalog_cache_v4';
+const CATALOG_CACHE_KEY = 'willowbrook_catalog_cache_v8';
+const LEGACY_SEED_ID_SET = new Set<string>(LEGACY_SEED_IDS);
+const REMOVED_IMAGE_SUFFIX_RE = /doll-tennis-shoes-(?:pink|white)-white-2\.jpg$/i;
 
 function isInfoPage(page: AppPage): page is InfoPageId {
   return (INFO_PAGE_IDS as string[]).includes(page);
@@ -361,13 +364,34 @@ function MainApp() {
     if (adminFlag) {
       try {
         const prodSnap = await getDocs(collection(db, 'products'));
-        const existingIds = new Set(prodSnap.docs.map((d) => d.id));
-        const legacyToDelete = LEGACY_SEED_IDS.filter((id) => existingIds.has(id));
-        const missingSeeds = SEED_DOLLS.filter((d) => !existingIds.has(d.id));
+        const existingDocs = new Map(prodSnap.docs.map((d) => [d.id, d.data() as Partial<Product>]));
+        const legacyToDelete = LEGACY_SEED_IDS.filter((id) => existingDocs.has(id));
+        const missingSeeds = SEED_DOLLS.filter((d) => !existingDocs.has(d.id));
 
         if (legacyToDelete.length > 0) {
           await Promise.all(
             legacyToDelete.map((id) => deleteDoc(doc(db, 'products', id)))
+          );
+        }
+
+        // Clean stale video-overlay thumbnails on existing shoe products if present
+        const staleImageSeedUpdates = SEED_DOLLS.filter((seed) => {
+          const existing = existingDocs.get(seed.id);
+          if (!existing || !Array.isArray(existing.images)) return false;
+          return existing.images.some((img) => REMOVED_IMAGE_SUFFIX_RE.test(String(img)));
+        });
+        if (staleImageSeedUpdates.length > 0) {
+          await Promise.all(
+            staleImageSeedUpdates.map((seed) =>
+              setDoc(
+                doc(db, 'products', seed.id),
+                {
+                  images: seed.images,
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              )
+            )
           );
         }
 
@@ -388,35 +412,96 @@ function MainApp() {
             );
           }
         }
+
+        const stockOrDiscountSyncs = SEED_DOLLS.filter((seed) => {
+          const existing = existingDocs.get(seed.id);
+          if (!existing) return false;
+          const needsStockBoost = Number(existing.stock ?? 0) < seed.stock;
+          const needsDiscountSync =
+            Boolean(seed.compareAtPrice && seed.compareAtPrice > seed.price) &&
+            (existing.compareAtPrice !== seed.compareAtPrice || existing.price !== seed.price);
+          return needsStockBoost || needsDiscountSync;
+        });
+        if (stockOrDiscountSyncs.length > 0) {
+          for (let i = 0; i < stockOrDiscountSyncs.length; i += 10) {
+            const batch = stockOrDiscountSyncs.slice(i, i + 10);
+            await Promise.all(
+              batch.map((seed) => {
+                const existing = existingDocs.get(seed.id);
+                const nextStock = Math.max(Number(existing?.stock ?? 0), seed.stock);
+                const promoPatch =
+                  seed.compareAtPrice && seed.compareAtPrice > seed.price
+                    ? {
+                        price: seed.price,
+                        compareAtPrice: seed.compareAtPrice,
+                        discountPercent:
+                          seed.discountPercent ||
+                          Math.max(
+                            1,
+                            Math.round(
+                              ((seed.compareAtPrice - seed.price) / seed.compareAtPrice) * 100
+                            )
+                          ),
+                      }
+                    : {};
+                return setDoc(
+                  doc(db, 'products', seed.id),
+                  {
+                    stock: nextStock,
+                    ...promoPatch,
+                    updatedAt: serverTimestamp(),
+                  },
+                  { merge: true }
+                );
+              })
+            );
+          }
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'products');
       }
 
-      // Seed missing historical adoption records silently for first admin login
+      // Seed missing historical adoption records & refresh replaced watermarked entries
       try {
         const histSnap = await getDocs(collection(db, 'adoptionHistory'));
-        const existingHist = new Set(histSnap.docs.map((d) => d.id));
-        const missingHist = SEED_ADOPTION_HISTORY.filter((h) => !existingHist.has(h.id));
-        for (let i = 0; i < missingHist.length; i += 8) {
-          const chunk = missingHist.slice(i, i + 8);
+        const existingHist = new Map(
+          histSnap.docs.map((d) => [d.id, d.data() as Partial<AdoptionRecord>])
+        );
+        const histToSync = SEED_ADOPTION_HISTORY.filter((h) => {
+          const cur = existingHist.get(h.id);
+          if (!cur) return true;
+          const img = String(cur.image || '');
+          return (
+            img.includes('/src/assets/images/real/ml-') ||
+            img.includes('/src/assets/images/real/pack3_') ||
+            img.includes('/src/assets/images/real/pack4_') ||
+            (img !== h.image && cur.dollTitle !== h.dollTitle)
+          );
+        });
+        for (let i = 0; i < histToSync.length; i += 8) {
+          const chunk = histToSync.slice(i, i + 8);
           await Promise.all(
             chunk.map((rec) =>
-              setDoc(doc(db, 'adoptionHistory', rec.id), {
-                dollTitle: rec.dollTitle,
-                sculptName: rec.sculptName,
-                artist: rec.artist,
-                category: rec.category,
-                editionType: rec.editionType,
-                collectorName: rec.collectorName,
-                country: rec.country,
-                coaNumber: rec.coaNumber,
-                image: rec.image,
-                adoptedAtIso: rec.adoptedAtIso,
-                adoptedAtLabel: rec.adoptedAtLabel,
-                storyNote: rec.storyNote,
-                createdBy: user.uid,
-                createdAt: serverTimestamp(),
-              })
+              setDoc(
+                doc(db, 'adoptionHistory', rec.id),
+                {
+                  dollTitle: rec.dollTitle,
+                  sculptName: rec.sculptName,
+                  artist: rec.artist,
+                  category: rec.category,
+                  editionType: rec.editionType,
+                  collectorName: rec.collectorName,
+                  country: rec.country,
+                  coaNumber: rec.coaNumber,
+                  image: rec.image,
+                  adoptedAtIso: rec.adoptedAtIso,
+                  adoptedAtLabel: rec.adoptedAtLabel,
+                  storyNote: rec.storyNote,
+                  createdBy: user.uid,
+                  createdAt: serverTimestamp(),
+                },
+                { merge: true }
+              )
             )
           );
         }
@@ -424,33 +509,43 @@ function MainApp() {
         // Non-fatal history sync
       }
 
-      // Seed missing initial store & product reviews silently on admin login
+      // Seed missing initial store & product reviews & re-link reviews pointing to removed legacy IDs
       try {
         const revSnap = await getDocs(collection(db, 'reviews'));
-        const existingRevs = new Set(revSnap.docs.map((d) => d.id));
-        const missingRevs = SEED_REVIEWS.filter((r) => !existingRevs.has(r.id));
-        for (let i = 0; i < missingRevs.length; i += 10) {
-          const chunk = missingRevs.slice(i, i + 10);
+        const existingRevs = new Map(
+          revSnap.docs.map((d) => [d.id, d.data() as Partial<Review>])
+        );
+        const revsToSync = SEED_REVIEWS.filter((r) => {
+          const cur = existingRevs.get(r.id);
+          if (!cur) return true;
+          return Boolean(cur.productId && LEGACY_SEED_ID_SET.has(cur.productId));
+        });
+        for (let i = 0; i < revsToSync.length; i += 10) {
+          const chunk = revsToSync.slice(i, i + 10);
           await Promise.all(
             chunk.map((r) =>
-              setDoc(doc(db, 'reviews', r.id), {
-                targetType: r.targetType,
-                productId: r.productId,
-                productTitle: r.productTitle,
-                reviewerName: r.reviewerName,
-                country: r.country || 'United States',
-                rating: r.rating,
-                sentiment: r.sentiment,
-                topic: r.topic,
-                title: r.title,
-                comment: r.comment,
-                source: r.source,
-                verifiedPurchase: r.verifiedPurchase,
-                status: r.status,
-                createdBy: user.uid,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              })
+              setDoc(
+                doc(db, 'reviews', r.id),
+                {
+                  targetType: r.targetType,
+                  productId: r.productId,
+                  productTitle: r.productTitle,
+                  reviewerName: r.reviewerName,
+                  country: r.country || 'United States',
+                  rating: r.rating,
+                  sentiment: r.sentiment,
+                  topic: r.topic,
+                  title: r.title,
+                  comment: r.comment,
+                  source: r.source,
+                  verifiedPurchase: r.verifiedPurchase,
+                  status: r.status,
+                  createdBy: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              )
             )
           );
         }
@@ -1106,13 +1201,16 @@ function MainApp() {
     }
   };
 
-  // Merge Firestore reviews with seeded default reviews (Firestore overrides by ID)
+  // Merge Firestore reviews with seeded default reviews (Firestore overrides by ID, ignoring stale legacy product links)
   const mergedReviews = useMemo(() => {
     const map = new Map<string, Review>();
     for (const r of SEED_REVIEWS) {
       map.set(r.id, r);
     }
     for (const r of reviews) {
+      if (r.targetType === 'product' && r.productId && LEGACY_SEED_ID_SET.has(r.productId)) {
+        continue;
+      }
       map.set(r.id, r);
     }
     const list = Array.from(map.values()).filter(
@@ -1134,11 +1232,24 @@ function MainApp() {
 
   // Merge Firestore adoption history with seeded provenance archive
   const mergedAdoptionHistory = useMemo(() => {
+    const seedById = new Map(SEED_ADOPTION_HISTORY.map((rec) => [rec.id, rec]));
     const map = new Map<string, AdoptionRecord>();
     for (const rec of SEED_ADOPTION_HISTORY) {
       map.set(rec.id, rec);
     }
     for (const rec of adoptionRecords) {
+      const img = String(rec.image || '');
+      if (
+        img.includes('/src/assets/images/real/ml-') ||
+        img.includes('/src/assets/images/real/pack3_') ||
+        img.includes('/src/assets/images/real/pack4_')
+      ) {
+        const cleanSeed = seedById.get(rec.id);
+        if (cleanSeed) {
+          map.set(rec.id, cleanSeed);
+        }
+        continue;
+      }
       map.set(rec.id, rec);
     }
     return Array.from(map.values()).sort(
@@ -1158,15 +1269,54 @@ function MainApp() {
     return map;
   }, [publishedReviews]);
 
-  // Catalog & Derived Lists (reads live Firestore /products; uses cached/built-in dolls before Firestore is populated)
+  // Catalog & Derived Lists (reads live Firestore /products; filters out removed legacy IDs & stale thumbnails)
   const catalogProducts = useMemo(() => {
-    if (products.length > 0) return products;
+    const seedMap = new Map(SEED_DOLLS.map((d) => [d.id, d]));
+    const sanitizeProducts = (rawList: Product[]) => {
+      const filtered = rawList
+        .filter((p) => !LEGACY_SEED_ID_SET.has(p.id))
+        .map((p) => {
+          const cleanImgs = Array.isArray(p.images)
+            ? p.images.filter((img) => !REMOVED_IMAGE_SUFFIX_RE.test(String(img)))
+            : [];
+          const seedFallback = seedMap.get(p.id);
+          const withCleanImgs =
+            cleanImgs.length > 0 || !seedFallback
+              ? { ...p, images: cleanImgs.length > 0 ? cleanImgs : p.images }
+              : { ...p, images: seedFallback.images };
+
+          if (
+            seedFallback &&
+            seedFallback.compareAtPrice &&
+            seedFallback.compareAtPrice > seedFallback.price &&
+            withCleanImgs.compareAtPrice === undefined &&
+            withCleanImgs.price === seedFallback.compareAtPrice
+          ) {
+            return {
+              ...withCleanImgs,
+              price: seedFallback.price,
+              compareAtPrice: seedFallback.compareAtPrice,
+              discountPercent: seedFallback.discountPercent,
+              stock: Math.max(Number(withCleanImgs.stock || 0), seedFallback.stock),
+            };
+          }
+          return withCleanImgs;
+        });
+
+      const presentIds = new Set(filtered.map((p) => p.id));
+      const newCleanLux = SEED_DOLLS.filter(
+        (d) => (d.id.startsWith('lux-') || d.id.startsWith('col-')) && !presentIds.has(d.id)
+      );
+      return newCleanLux.length > 0 ? [...filtered, ...newCleanLux] : filtered;
+    };
+
+    if (products.length > 0) return sanitizeProducts(products);
     if (!productsLoaded) {
       try {
         const cached = localStorage.getItem(CATALOG_CACHE_KEY);
         if (cached) {
           const parsed = JSON.parse(cached) as Product[];
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) return sanitizeProducts(parsed);
         }
       } catch {
         // Fallback to built-in catalog
@@ -1707,14 +1857,23 @@ function MainApp() {
       .replace(/^-|-$/g, '')
       .slice(0, 40);
     const id = `${slug || 'doll'}-${Date.now().toString(36)}`;
+    const hasDiscount =
+      typeof data.compareAtPrice === 'number' &&
+      Number.isFinite(data.compareAtPrice) &&
+      data.compareAtPrice > data.price;
+    const writeData: Record<string, unknown> = {
+      ...data,
+      createdBy: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (!hasDiscount) {
+      delete writeData.compareAtPrice;
+      delete writeData.discountPercent;
+    }
     try {
       await ensureSeedDollsPersisted();
-      await setDoc(doc(db, 'products', id), {
-        ...data,
-        createdBy: currentUser.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'products', id), writeData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `products/${id}`);
     }
@@ -1725,21 +1884,35 @@ function MainApp() {
     data: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>
   ) => {
     if (!currentUser) return;
+    const hasDiscount =
+      typeof data.compareAtPrice === 'number' &&
+      Number.isFinite(data.compareAtPrice) &&
+      data.compareAtPrice > data.price;
     try {
       await ensureSeedDollsPersisted();
       const existingSnap = await getDoc(doc(db, 'products', productId));
       if (!existingSnap.exists()) {
-        await setDoc(doc(db, 'products', productId), {
+        const createData: Record<string, unknown> = {
           ...data,
           createdBy: currentUser.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (!hasDiscount) {
+          delete createData.compareAtPrice;
+          delete createData.discountPercent;
+        }
+        await setDoc(doc(db, 'products', productId), createData);
       } else {
-        await updateDoc(doc(db, 'products', productId), {
+        const updateData: Record<string, unknown> = {
           ...data,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (!hasDiscount) {
+          updateData.compareAtPrice = deleteField();
+          updateData.discountPercent = deleteField();
+        }
+        await updateDoc(doc(db, 'products', productId), updateData);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `products/${productId}`);
@@ -1751,6 +1924,8 @@ function MainApp() {
     const baseSlug = product.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
     const newId = `${baseSlug}-copy-${Date.now().toString(36)}`;
     const copyTitle = `${product.title} (Copy)`.slice(0, 120);
+    const hasDiscount =
+      typeof product.compareAtPrice === 'number' && product.compareAtPrice > product.price;
     try {
       await ensureSeedDollsPersisted();
       await setDoc(doc(db, 'products', newId), {
@@ -1759,6 +1934,21 @@ function MainApp() {
         sculptor: product.sculptor,
         category: product.category,
         price: product.price,
+        ...(hasDiscount
+          ? {
+              compareAtPrice: product.compareAtPrice,
+              discountPercent:
+                product.discountPercent ||
+                Math.max(
+                  1,
+                  Math.round(
+                    ((Number(product.compareAtPrice) - product.price) /
+                      Number(product.compareAtPrice)) *
+                      100
+                  )
+                ),
+            }
+          : {}),
         sizeInches: product.sizeInches,
         weightLbs: product.weightLbs,
         material: product.material,
@@ -2185,6 +2375,19 @@ function MainApp() {
               fallbackLabel={product.title}
               className="w-full h-full min-h-[124px] sm:min-h-[180px] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             />
+            {product.compareAtPrice && product.compareAtPrice > product.price && (
+              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[#5E2347] text-white shadow-xs">
+                Save{' '}
+                {product.discountPercent ||
+                  Math.max(
+                    1,
+                    Math.round(
+                      ((product.compareAtPrice - product.price) / product.compareAtPrice) * 100
+                    )
+                  )}
+                %
+              </span>
+            )}
           </button>
 
           <div className="p-3.5 sm:p-5 lg:p-6 flex-1 flex flex-col justify-between gap-3 min-w-0">
@@ -2231,11 +2434,16 @@ function MainApp() {
             </div>
 
             <div className="pt-2.5 sm:pt-3 border-t border-[#E6D9D5] flex flex-wrap items-center justify-between gap-2.5">
-              <div className="min-w-0">
+              <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                   {formatCurrency(product.price)}
                 </span>
-                <span className="ml-2 text-[11px] text-[#6E5863]">
+                {product.compareAtPrice && product.compareAtPrice > product.price && (
+                  <span className="text-xs text-[#6E5863] line-through tabular-nums">
+                    {formatCurrency(product.compareAtPrice)}
+                  </span>
+                )}
+                <span className="text-[11px] text-[#6E5863]">
                   {product.stock > 0 ? `${product.stock} left` : 'Custom'}
                 </span>
               </div>
@@ -2294,6 +2502,19 @@ function MainApp() {
             fallbackLabel={product.title}
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           />
+          {product.compareAtPrice && product.compareAtPrice > product.price && (
+            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[#5E2347] text-white shadow-xs">
+              Save{' '}
+              {product.discountPercent ||
+                Math.max(
+                  1,
+                  Math.round(
+                    ((product.compareAtPrice - product.price) / product.compareAtPrice) * 100
+                  )
+                )}
+              %
+            </span>
+          )}
         </button>
 
         <div className="p-3 sm:p-5 flex-1 flex flex-col justify-between gap-2.5 sm:gap-3.5 min-w-0">
@@ -2333,11 +2554,16 @@ function MainApp() {
           </div>
 
           <div className="pt-2.5 sm:pt-3 border-t border-[#E6D9D5] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
               <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                 {formatCurrency(product.price)}
               </span>
-              <span className="ml-1.5 sm:ml-2 text-[11px] text-[#6E5863]">
+              {product.compareAtPrice && product.compareAtPrice > product.price && (
+                <span className="text-[11px] text-[#6E5863] line-through tabular-nums">
+                  {formatCurrency(product.compareAtPrice)}
+                </span>
+              )}
+              <span className="text-[11px] text-[#6E5863]">
                 {product.stock > 0 ? `${product.stock} left` : 'Custom'}
               </span>
             </div>

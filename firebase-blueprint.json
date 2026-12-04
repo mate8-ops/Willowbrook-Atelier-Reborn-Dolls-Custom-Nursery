@@ -21,6 +21,8 @@
           "maxLength": 40
         },
         "price": { "type": "number" },
+        "compareAtPrice": { "type": "number" },
+        "discountPercent": { "type": "number" },
         "sizeInches": { "type": "number" },
         "weightLbs": { "type": "number" },
         "material": { "type": "string", "maxLength": 120 },

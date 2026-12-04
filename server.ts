@@ -57,7 +57,7 @@ interface ShopifyProductRaw {
   product_type?: string;
   tags?: string[] | string;
   variants?: Array<{ price?: string }>;
-  images?: Array<{ src?: string }>;
+  images?: Array<{ src?: string; alt?: string }>;
 }
 
 const PORT = Number(process.env.PORT || 3000);
@@ -76,8 +76,6 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'paradisegalleries.com',
   'www.adora.com',
   'adora.com',
-  'www.marialynndolls.com',
-  'marialynndolls.com',
 ]);
 
 const IMPORT_DIR = path.resolve(process.cwd(), 'public', 'assets', 'imported');
@@ -225,7 +223,7 @@ function decodeFirestoreValue(field: Record<string, unknown> | undefined): unkno
 async function fetchPublicCatalogFromFirestore(originHost?: string): Promise<Array<Record<string, unknown>>> {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/products?pageSize=250`;
+  )}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/products?pageSize=300`;
 
   const resp = await fetch(url, { signal: AbortSignal.timeout(9000) });
   if (!resp.ok) {
@@ -248,13 +246,29 @@ async function fetchPublicCatalogFromFirestore(originHost?: string): Promise<Arr
       typeof img === 'string' && img.startsWith('/') && originHost ? `${originHost}${img}` : img
     );
 
+    const price = Number(decodeFirestoreValue(f.price) || 0);
+    const rawCompareAt = Number(decodeFirestoreValue(f.compareAtPrice) || 0);
+    const rawDiscountPct = Number(decodeFirestoreValue(f.discountPercent) || 0);
+    const hasDiscount = rawCompareAt > price && price > 0;
+    const computedDiscountPct = hasDiscount
+      ? rawDiscountPct > 0
+        ? Math.round(rawDiscountPct)
+        : Math.max(1, Math.round(((rawCompareAt - price) / rawCompareAt) * 100))
+      : 0;
+
     items.push({
       id,
       title: decodeFirestoreValue(f.title) || '',
       sculptName: decodeFirestoreValue(f.sculptName) || '',
       sculptor: decodeFirestoreValue(f.sculptor) || '',
       category: decodeFirestoreValue(f.category) || '',
-      price: Number(decodeFirestoreValue(f.price) || 0),
+      price,
+      ...(hasDiscount
+        ? {
+            compareAtPrice: rawCompareAt,
+            discountPercent: computedDiscountPct,
+          }
+        : {}),
       sizeInches: Number(decodeFirestoreValue(f.sizeInches) || 0),
       weightLbs: Number(decodeFirestoreValue(f.weightLbs) || 0),
       material: decodeFirestoreValue(f.material) || '',
@@ -279,6 +293,12 @@ const ACCESSORY_DETECT_RE =
 const NON_NURSERY_EXCLUDE_RE =
   /gift card|gift wrap|gift box|mystery box|shipping insurance|puppy plush|kitten/i;
 
+const WATERMARK_IMAGE_RE =
+  /watermark|logo|badge|banner|overlay|play[-_]?btn|play[-_]?button|play[-_]?icon|youtube|vimeo|video[-_]?thumb|lasting[-_]?memories|baby[-_]?nook|ardelean|maria[-_]?lynn|debra[-_]?jadick/i;
+
+const WATERMARK_VENDOR_RE =
+  /maria\s*lynn|lasting\s*memories|the\s*baby\s*nook|daniela\s*ardelean|debra\s*jadick/i;
+
 const KNOWN_SCULPTORS = [
   'Ping Lau',
   'Jannie de Lange',
@@ -293,7 +313,6 @@ const KNOWN_SCULPTORS = [
   'Mayra Garza',
   'Laura Tuzio-Ross',
   'Bonnie Brown',
-  'Maria Lynn',
   'Shy Mrofka',
   'Izzy Zhao',
   'Bonnie Sieben',
@@ -327,6 +346,7 @@ function normalizeHttpUrl(rawUrl: string): string | null {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' || parsed.port !== '') return null;
     if (!ALLOWED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    if (WATERMARK_IMAGE_RE.test(`${parsed.pathname} ${parsed.search}`)) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -338,6 +358,7 @@ function mapRawToCandidate(raw: ShopifyProductRaw, idx: number): SearchedProduct
   const handle = (raw.handle || '').trim();
   if (!title || !handle) return null;
   if (NON_NURSERY_EXCLUDE_RE.test(title)) return null;
+  if (WATERMARK_VENDOR_RE.test(`${title} ${raw.vendor || ''} ${handle}`)) return null;
 
   const isAccessory =
     ACCESSORY_DETECT_RE.test(title) ||
@@ -348,6 +369,7 @@ function mapRawToCandidate(raw: ShopifyProductRaw, idx: number): SearchedProduct
   if (!Number.isFinite(variantPrice) || variantPrice < minPrice) return null;
 
   const validImages = (raw.images || [])
+    .filter((img) => !img.alt || !WATERMARK_IMAGE_RE.test(img.alt))
     .map((img) => (img.src ? normalizeHttpUrl(img.src) : null))
     .filter((u): u is string => Boolean(u))
     .slice(0, 3);
@@ -542,12 +564,12 @@ const OFFLINE_FALLBACK_POOL: Omit<SearchedProductCandidate, 'candidateId' | 'sel
     includeCertificate: true,
   },
   {
-    sourceHandle: 'offline-silicone-peony-newborn',
-    title: 'Peony Full-Body Platinum Silicone',
-    sculptName: 'Peony 18" Solid Silicone',
-    sculptor: 'Maria Lynn',
+    sourceHandle: 'offline-silicone-aurora-newborn',
+    title: 'Aurora Full-Body Platinum Silicone',
+    sculptName: 'Aurora 18" Solid Silicone',
+    sculptor: 'Atelier Heritage Masterworks',
     category: 'Full-Body Silicone',
-    price: 1385.0,
+    price: 1690.0,
     sizeInches: 18,
     weightLbs: 7.4,
     material: 'Full-Body Weighted Platinum Silicone',
@@ -556,7 +578,7 @@ const OFFLINE_FALLBACK_POOL: Omit<SearchedProductCandidate, 'candidateId' | 'sel
     skinTone: 'Fair Rosy Mottled',
     description:
       'Pour-cast solid platinum silicone newborn with seamless articulated limbs, gentle baby translucency, and hospital-grade softness.',
-    images: ['/src/assets/images/real/ml-leila-sleep-1.jpg'],
+    images: ['/src/assets/images/luxury_silicone_aurora_1796394952570.jpg'],
     stock: 1,
     editionType: 'Collector Masterpiece',
     featured: false,
@@ -577,7 +599,7 @@ const OFFLINE_FALLBACK_POOL: Omit<SearchedProductCandidate, 'candidateId' | 'sel
     skinTone: 'Cream & Blush Rose',
     description:
       'Tailored newborn reborn doll outfit complete with soft ribbed ankle socks, knotted cap, and button-front knit sleeper.',
-    images: ['/src/assets/images/real/acc-sleepwear-socks-1.jpg'],
+    images: ['/src/assets/images/real/baby-doll-clothes-adoption-fashion-simply-classic-1.jpg'],
     stock: 8,
     editionType: 'Open Edition',
     featured: false,
@@ -1115,7 +1137,6 @@ async function startServer() {
             'https://www.paradisegalleries.com/products.json?limit=250&page=1',
             'https://www.paradisegalleries.com/products.json?limit=250&page=2',
             'https://adora.com/products.json?limit=250&page=1',
-            'https://www.marialynndolls.com/products.json?limit=250&page=1',
           ];
           const settled = await Promise.allSettled(
             feedUrls.map((url) =>

@@ -170,6 +170,8 @@ const EMPTY_FORM: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> 
   sculptor: '',
   category: 'Toddler Dolls',
   price: 495,
+  compareAtPrice: undefined,
+  discountPercent: undefined,
   sizeInches: 26,
   weightLbs: 6.5,
   material: 'Silicone-Vinyl & Doe Suede Body',
@@ -178,7 +180,7 @@ const EMPTY_FORM: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> 
   skinTone: 'Fair Rosy Mottled',
   description: '',
   images: [STUDIO_ASSETS.alanna1],
-  stock: 1,
+  stock: 5,
   editionType: 'Artist Edition',
   featured: false,
   includeCertificate: true,
@@ -778,6 +780,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       sculptor: product.sculptor,
       category: product.category,
       price: product.price,
+      compareAtPrice: product.compareAtPrice,
+      discountPercent: product.discountPercent,
       sizeInches: product.sizeInches,
       weightLbs: product.weightLbs,
       material: product.material,
@@ -861,11 +865,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     setSavingProduct(true);
     try {
+      const hasValidDiscount =
+        typeof formData.compareAtPrice === 'number' &&
+        Number.isFinite(formData.compareAtPrice) &&
+        formData.compareAtPrice > formData.price;
+      const computedPct = hasValidDiscount
+        ? Math.min(
+            90,
+            Math.max(
+              1,
+              Math.round(
+                ((Number(formData.compareAtPrice) - formData.price) /
+                  Number(formData.compareAtPrice)) *
+                  100
+              )
+            )
+          )
+        : undefined;
+      const cleanPayload: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> = {
+        ...formData,
+        compareAtPrice: hasValidDiscount ? Number(formData.compareAtPrice) : undefined,
+        discountPercent: computedPct,
+      };
+      if (!hasValidDiscount) {
+        delete cleanPayload.compareAtPrice;
+        delete cleanPayload.discountPercent;
+      }
+
       if (editingProductId) {
-        await onUpdateProduct(editingProductId, formData);
+        await onUpdateProduct(editingProductId, cleanPayload);
         notify(`Updated "${formData.title}"`);
       } else {
-        await onCreateProduct(formData);
+        await onCreateProduct(cleanPayload);
         notify(`Published "${formData.title}" to storefront`);
       }
       setEditorOpen(false);
@@ -1323,7 +1354,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {p.stock}
                       </td>
                       <td className="py-3.5 px-4 font-semibold text-[#5E2347] tabular-nums whitespace-nowrap">
-                        {formatCurrency(p.price)}
+                        <div>{formatCurrency(p.price)}</div>
+                        {p.compareAtPrice && p.compareAtPrice > p.price && (
+                          <div className="text-[11px] font-normal text-[#6E5863]">
+                            <span className="line-through mr-1">
+                              {formatCurrency(p.compareAtPrice)}
+                            </span>
+                            <span className="text-[#9E7334] font-medium">
+                              -{p.discountPercent || Math.round(((p.compareAtPrice - p.price) / p.compareAtPrice) * 100)}%
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <button
@@ -3085,9 +3126,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:col-span-2">
                   <div>
-                    <label className="block text-xs font-medium mb-1">Price (USD)</label>
+                    <label className="block text-xs font-medium mb-1">Sale / Price (USD)</label>
                     <input
                       type="number"
                       required
@@ -3096,6 +3137,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       step="0.01"
                       value={formData.price}
                       onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) })}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">
+                      Original Price (Optional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50000}
+                      step="0.01"
+                      placeholder="No discount"
+                      value={formData.compareAtPrice ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (!raw) {
+                          setFormData({
+                            ...formData,
+                            compareAtPrice: undefined,
+                            discountPercent: undefined,
+                          });
+                          return;
+                        }
+                        const orig = Number(raw);
+                        const pct =
+                          orig > formData.price && formData.price > 0
+                            ? Math.min(90, Math.max(1, Math.round(((orig - formData.price) / orig) * 100)))
+                            : undefined;
+                        setFormData({
+                          ...formData,
+                          compareAtPrice: orig,
+                          discountPercent: pct,
+                        });
+                      }}
                       className="w-full px-3 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg tabular-nums"
                     />
                   </div>

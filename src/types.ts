@@ -21,6 +21,8 @@ export interface Product {
   sculptor: string;
   category: ProductCategory;
   price: number;
+  compareAtPrice?: number;
+  discountPercent?: number;
   sizeInches: number;
   weightLbs: number;
   material: string;

@@ -59,7 +59,7 @@ service cloud.firestore {
           'featured', 'includeCertificate', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'title', 'sculptName', 'sculptor', 'category', 'price',
+          'title', 'sculptName', 'sculptor', 'category', 'price', 'compareAtPrice', 'discountPercent',
           'sizeInches', 'weightLbs', 'material', 'hairType', 'eyeColor',
           'skinTone', 'description', 'images', 'stock', 'editionType',
           'featured', 'includeCertificate', 'active', 'createdBy', 'createdAt', 'updatedAt'
@@ -69,6 +69,8 @@ service cloud.firestore {
         && isValidRequiredString(data.sculptor, 2, 80)
         && data.category in ['Toddler Dolls', 'Newborn & Infant', 'Full-Body Silicone', 'Limited Editions', 'Play-Grade Vinyl', 'Clothing & Accessories']
         && data.price is number && data.price > 0 && data.price <= 50000
+        && (!('compareAtPrice' in data) || (data.compareAtPrice is number && data.compareAtPrice > data.price && data.compareAtPrice <= 50000))
+        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 1 && data.discountPercent <= 90))
         && data.sizeInches is number && data.sizeInches >= 1 && data.sizeInches <= 60
         && data.weightLbs is number && data.weightLbs >= 0.1 && data.weightLbs <= 50
         && isValidRequiredString(data.material, 2, 120)
@@ -401,7 +403,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'sculptName', 'sculptor', 'category', 'price',
+          'title', 'sculptName', 'sculptor', 'category', 'price', 'compareAtPrice', 'discountPercent',
           'sizeInches', 'weightLbs', 'material', 'hairType', 'eyeColor',
           'skinTone', 'description', 'images', 'stock', 'editionType',
           'featured', 'includeCertificate', 'active', 'updatedAt'

@@ -251,10 +251,31 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               )}
             </div>
 
-            <div className="flex items-baseline justify-between border-y border-[#E6D9D5] py-4">
-              <span className="text-3xl font-semibold text-[#5E2347] tabular-nums">
-                {formatCurrency(product.price)}
-              </span>
+            <div className="flex flex-wrap items-baseline justify-between gap-3 border-y border-[#E6D9D5] py-4">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <span className="text-3xl font-semibold text-[#5E2347] tabular-nums">
+                  {formatCurrency(product.price)}
+                </span>
+                {product.compareAtPrice && product.compareAtPrice > product.price && (
+                  <>
+                    <span className="text-base text-[#6E5863] line-through tabular-nums">
+                      {formatCurrency(product.compareAtPrice)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#5E2347] text-white">
+                      Save{' '}
+                      {product.discountPercent ||
+                        Math.max(
+                          1,
+                          Math.round(
+                            ((product.compareAtPrice - product.price) / product.compareAtPrice) *
+                              100
+                          )
+                        )}
+                      %
+                    </span>
+                  </>
+                )}
+              </div>
               <span className="text-xs font-medium text-[#5E2347]">
                 {product.stock > 0 ? `${product.stock} Ready to Adopt` : 'Waitlist / Custom Order'}
               </span>
