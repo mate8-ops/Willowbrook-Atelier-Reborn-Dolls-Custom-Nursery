@@ -1,0 +1,6 @@
+{
+  "name": "Willowbrook Atelier — Reborn Dolls & Custom Nursery",
+  "description": "Boutique storefront for lifelike reborn baby and toddler dolls with bespoke custom doll ordering and full nursery administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

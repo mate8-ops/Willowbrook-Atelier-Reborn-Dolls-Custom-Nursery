@@ -1,0 +1,174 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #5E2347;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.balance-text {
+  text-wrap: balance;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Calm Champagne Specular Light Sweep for Primary CTAs */
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 200ms ease,
+    border-color 200ms ease;
+}
+
+.btn-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 45%,
+    rgba(244, 219, 179, 0.32) 52%,
+    transparent 76%
+  );
+  transform: translateX(-135%);
+  transition: transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-shine:hover::after,
+.btn-shine:focus-visible::after {
+  transform: translateX(135%);
+}
+
+.btn-shine:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -10px rgba(94, 35, 71, 0.45);
+}
+
+.btn-shine:active {
+  transform: translateY(0);
+}
+
+/* Gentle Luster Sheen + Lift for Feature & Product Cards */
+.card-shine {
+  position: relative;
+  overflow: hidden;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 240ms ease;
+}
+
+.card-shine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    120deg,
+    transparent 28%,
+    rgba(255, 255, 255, 0.38) 49%,
+    rgba(231, 200, 150, 0.2) 54%,
+    transparent 74%
+  );
+  opacity: 0;
+  transform: translateX(-120%);
+  transition: transform 720ms cubic-bezier(0.16, 1, 0.3, 1), opacity 240ms ease;
+}
+
+.card-shine:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 32px -14px rgba(35, 20, 29, 0.16),
+    0 4px 12px -4px rgba(184, 139, 74, 0.14);
+}
+
+.card-shine:hover::before {
+  opacity: 1;
+  transform: translateX(120%);
+}
+
+/* Subtle Nav Underline Transition */
+.nav-link-underline {
+  position: relative;
+}
+
+.nav-link-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 1.5px;
+  background: linear-gradient(90deg, #5E2347, #B88B4A);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nav-link-underline:hover::after,
+.nav-link-underline[data-active="true"]::after {
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body {
+    scroll-behavior: auto;
+  }
+
+  .btn-shine::after,
+  .card-shine::before {
+    display: none;
+  }
+
+  .btn-shine,
+  .card-shine,
+  .nav-link-underline::after {
+    transition: none;
+    transform: none;
+  }
+
+  .btn-shine:hover,
+  .card-shine:hover {
+    transform: none;
+  }
+}
