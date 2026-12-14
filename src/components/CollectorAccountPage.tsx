@@ -22,6 +22,7 @@ interface CollectorAccountPageProps {
   currentUser: User | null;
   userProfile: UserProfile | null;
   orders: Order[];
+  guestOrders?: Order[];
   dispatchedEmails: DispatchedEmail[];
   getIdToken: () => Promise<string>;
   onBack: () => void;
@@ -38,6 +39,7 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
   currentUser,
   userProfile,
   orders,
+  guestOrders = [],
   dispatchedEmails,
   getIdToken,
   onBack,
@@ -216,43 +218,145 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
         </div>
 
         {!currentUser ? (
-          <div className="bg-white border border-[#E6D9D5] rounded-2xl p-8 sm:p-12 text-center space-y-4">
-            <p className="font-display text-2xl text-[#23141D]">Sign in to view your orders</p>
-            <p className="text-sm text-[#6E5863] max-w-md mx-auto">
-              Track ready-to-adopt shipments, monitor custom sculpting progress, and manage your
-              worldwide home delivery address.
-            </p>
-            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+          <div className="space-y-6">
+            {guestOrders.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-2xl font-semibold text-[#23141D]">
+                    Guest Orders Saved on This Browser ({guestOrders.length})
+                  </h2>
+                  <span className="text-xs text-[#6E5863]">
+                    Purchased without an account
+                  </span>
+                </div>
+                {guestOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="bg-white border border-[#E6D9D5] rounded-2xl p-5 space-y-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6D9D5] pb-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-medium text-[#23141D]">
+                          {order.orderNumber}
+                        </span>
+                        <span aria-hidden="true" className="text-[#6E5863]">
+                          ·
+                        </span>
+                        <span className="text-[#6E5863]">
+                          {order.orderType === 'custom'
+                            ? 'Custom Commission'
+                            : 'Guest Order'}
+                        </span>
+                        <span aria-hidden="true" className="text-[#6E5863]">
+                          ·
+                        </span>
+                        <span className="font-medium text-[#5E2347]">{order.status}</span>
+                      </div>
+                      <span className="text-sm font-semibold tabular-nums text-[#5E2347]">
+                        {formatCurrency(order.totalAmount)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {order.items.map((item, idx) => (
+                        <div key={`${item.productId}-${idx}`} className="flex items-center gap-3.5">
+                          <div className="w-14 h-14 rounded-lg overflow-hidden bg-[#F4ECE9] shrink-0">
+                            <ResilientImage
+                              src={item.image}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-[#23141D] truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-xs text-[#6E5863]">
+                              Qty {item.quantity} · {formatCurrency(item.price)}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-3 border-t border-[#E6D9D5] text-xs text-[#6E5863] flex flex-wrap justify-between gap-2">
+                      <span>Ship to: {order.shippingAddress}</span>
+                      <span>Receipt email: {order.customerEmail}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="bg-white border border-[#E6D9D5] rounded-2xl p-8 sm:p-10 text-center space-y-4">
+              <p className="font-display text-2xl text-[#23141D]">
+                {guestOrders.length > 0
+                  ? 'Optional Collector Account'
+                  : 'Track orders or shop without an account'}
+              </p>
+              <p className="text-sm text-[#6E5863] max-w-md mx-auto">
+                You can adopt dolls and submit custom orders as a guest anytime, or sign in to
+                sync your shipping profile across devices.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onGoToAuth('login')}
+                  className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
+                >
+                  Sign In with Email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onGoToAuth('register')}
+                  className="px-4 py-2 rounded-lg text-xs font-medium border border-[#E6D9D5] text-[#23141D] hover:bg-[#F4ECE9]"
+                >
+                  Create Account
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : !currentUser.emailVerified ? (
+          <div className="space-y-6">
+            {guestOrders.length > 0 && (
+              <div className="space-y-4">
+                <h2 className="font-display text-2xl font-semibold text-[#23141D]">
+                  Recent Orders on This Browser ({guestOrders.length})
+                </h2>
+                {guestOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="bg-white border border-[#E6D9D5] rounded-2xl p-5 space-y-3 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6D9D5] pb-3">
+                      <span className="font-mono text-xs font-medium text-[#23141D]">
+                        {order.orderNumber} · {order.status}
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums text-[#5E2347]">
+                        {formatCurrency(order.totalAmount)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6E5863]">
+                      {order.items.map((i) => `${i.quantity}x ${i.title}`).join(', ')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="bg-white border border-[#E6D9D5] rounded-2xl p-8 text-center space-y-4">
+              <p className="font-display text-2xl text-[#23141D]">Verify your email address</p>
+              <p className="text-sm text-[#6E5863] max-w-md mx-auto">
+                Confirm the verification link sent to <strong>{currentUser.email}</strong> to unlock
+                your saved delivery profile and full collector order history.
+              </p>
               <button
                 type="button"
                 onClick={() => onGoToAuth('login')}
                 className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
               >
-                Sign In with Email
-              </button>
-              <button
-                type="button"
-                onClick={() => onGoToAuth('register')}
-                className="px-4 py-2 rounded-lg text-xs font-medium border border-[#E6D9D5] text-[#23141D] hover:bg-[#F4ECE9]"
-              >
-                Create Account
+                Open Verification Status
               </button>
             </div>
-          </div>
-        ) : !currentUser.emailVerified ? (
-          <div className="bg-white border border-[#E6D9D5] rounded-2xl p-8 text-center space-y-4">
-            <p className="font-display text-2xl text-[#23141D]">Verify your email address</p>
-            <p className="text-sm text-[#6E5863] max-w-md mx-auto">
-              Confirm the verification link sent to <strong>{currentUser.email}</strong> to unlock
-              your saved delivery profile and order tracking.
-            </p>
-            <button
-              type="button"
-              onClick={() => onGoToAuth('login')}
-              className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
-            >
-              Open Verification Status
-            </button>
           </div>
         ) : (
           <>
@@ -307,7 +411,7 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                   }`}
                 >
                   <Code2 className="w-3.5 h-3.5" />
-                  Reseller API
+                  Partner Feed
                 </button>
               )}
             </div>
@@ -554,11 +658,11 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                       Partner Reseller Feed Enabled
                     </p>
                     <h2 className="font-display text-2xl font-semibold text-[#23141D]">
-                      Storefront Reseller API Credentials
+                      Storefront Partner Feed Credentials
                     </h2>
                     <p className="text-xs text-[#5A4651] max-w-xl">
                       Pull real-time ready-to-adopt dolls &amp; accessories into your own boutique
-                      website and submit reseller fulfillment orders securely.
+                      website and submit partner fulfillment orders securely.
                     </p>
                   </div>
                   <button
@@ -571,8 +675,8 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                     {apiBusy
                       ? 'Generating...'
                       : keyPrefix || userProfile?.apiKeyPrefix
-                      ? 'Rotate API Key'
-                      : 'Generate API Key'}
+                      ? 'Rotate Partner Key'
+                      : 'Generate Partner Key'}
                   </button>
                 </div>
 
@@ -589,7 +693,7 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                 {issuedApiKey && (
                   <div className="bg-[#FAF3F5] border border-[#B88B4A] rounded-xl p-4 space-y-2">
                     <p className="text-xs font-semibold text-[#5E2347]">
-                      Save Your Reseller API Key Now (Shown Once)
+                      Save Your Partner Feed Key Now (Shown Once)
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <code className="flex-1 min-w-0 font-mono text-xs bg-white border border-[#E6D9D5] rounded-lg px-3 py-2 text-[#23141D] break-all">

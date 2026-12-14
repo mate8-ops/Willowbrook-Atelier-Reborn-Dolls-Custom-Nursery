@@ -17,6 +17,7 @@ interface CustomOrderStudioProps {
   onViewMyOrders?: () => void;
   onSubmitCustomOrder: (payload: {
     customerName: string;
+    customerEmail: string;
     customerPhone: string;
     shippingAddress: string;
     customSpecs: CustomDollSpecs;
@@ -80,6 +81,7 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
   const [artistNotes, setArtistNotes] = useState('');
 
   const [customerName, setCustomerName] = useState(currentUser?.displayName || '');
+  const [customerEmail, setCustomerEmail] = useState(currentUser?.email || '');
   const [customerPhone, setCustomerPhone] = useState(defaultPhone);
   const [shippingAddress, setShippingAddress] = useState(defaultAddress);
   const [submitting, setSubmitting] = useState(false);
@@ -90,7 +92,10 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
     if (currentUser?.displayName && !customerName) {
       setCustomerName(currentUser.displayName);
     }
-  }, [currentUser, customerName]);
+    if (currentUser?.email && !customerEmail) {
+      setCustomerEmail(currentUser.email);
+    }
+  }, [currentUser, customerName, customerEmail]);
 
   useEffect(() => {
     if (defaultAddress && !shippingAddress) {
@@ -134,13 +139,13 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    if (!currentUser || !currentUser.emailVerified) {
-      onGoToAuth('login');
-      return;
-    }
-
+    const cleanEmail = customerEmail.trim();
     if (!customerName.trim() || shippingAddress.trim().length < 5) {
       setErrorMsg('Please complete your recipient name and full shipping address.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 160) {
+      setErrorMsg('Please enter a valid email address for order updates.');
       return;
     }
 
@@ -148,6 +153,7 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
     try {
       const order = await onSubmitCustomOrder({
         customerName: customerName.trim(),
+        customerEmail: cleanEmail,
         customerPhone: customerPhone.trim(),
         shippingAddress: shippingAddress.trim(),
         estimatedPrice: totalEstimate,
@@ -562,31 +568,18 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
               </div>
 
               <div className="space-y-3">
-                {(!currentUser || !currentUser.emailVerified) && (
-                  <div className="bg-white border border-[#E6D9D5] rounded-xl p-3 space-y-2">
+                {!currentUser && (
+                  <div className="bg-white border border-[#E6D9D5] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[11px] text-[#4A3842]">
-                      {!currentUser
-                        ? 'Sign in or create an account with your email to reserve this custom commission.'
-                        : 'Please verify your email address before submitting your custom commission.'}
+                      <strong>Guest Express Commission</strong> — No account required.
                     </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onGoToAuth('login')}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#23141D] text-white hover:bg-[#3A2230] transition-colors"
-                      >
-                        {!currentUser ? 'Sign In' : 'Verify Email'}
-                      </button>
-                      {!currentUser && (
-                        <button
-                          type="button"
-                          onClick={() => onGoToAuth('register')}
-                          className="px-3 py-1.5 rounded-md text-xs font-medium border border-[#E6D9D5] bg-[#FAF7F5] text-[#23141D] hover:bg-[#F4ECE9]"
-                        >
-                          Create Account
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onGoToAuth('login')}
+                      className="text-[11px] font-medium text-[#5E2347] hover:underline shrink-0"
+                    >
+                      Sign in (optional)
+                    </button>
                   </div>
                 )}
 
@@ -596,6 +589,15 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Your full name"
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
+                />
+                <input
+                  type="email"
+                  required
+                  maxLength={160}
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="Email address (order receipt)"
                   className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
                 />
                 <input

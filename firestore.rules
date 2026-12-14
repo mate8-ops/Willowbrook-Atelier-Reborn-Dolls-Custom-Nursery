@@ -220,6 +220,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidWatermarkSettings(data) {
+      return data.keys().hasAll([
+          'enabled', 'text', 'subtext', 'style', 'position',
+          'tone', 'size', 'opacity', 'rotation', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'text', 'subtext', 'style', 'position',
+          'tone', 'size', 'opacity', 'rotation', 'updatedBy', 'updatedAt'
+        ])
+        && data.enabled is bool
+        && isValidOptionalString(data.text, 60)
+        && isValidOptionalString(data.subtext, 60)
+        && data.style in ['diagonal-tiled', 'center-stamp', 'corner-badge', 'bottom-ribbon', 'crosshatch-seal']
+        && data.position in ['center', 'bottom-right', 'bottom-left', 'top-right', 'top-left']
+        && data.tone in ['light', 'dark', 'plum', 'gold']
+        && data.size in ['sm', 'md', 'lg']
+        && data.opacity is number && data.opacity >= 0.05 && data.opacity <= 0.85
+        && data.rotation is number && data.rotation >= -45 && data.rotation <= 45
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReview(data) {
       return data.keys().hasAll([
           'targetType', 'productId', 'productTitle', 'reviewerName',
@@ -259,7 +281,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'dollTitle', 'sculptName', 'artist', 'category', 'editionType',
-          'collectorName', 'country', 'coaNumber', 'image', 'adoptedAtIso',
+          'collectorName', 'country', 'coaNumber', 'image', 'sampleImages', 'adoptedAtIso',
           'adoptedAtLabel', 'storyNote', 'createdBy', 'createdAt'
         ])
         && isValidRequiredString(data.dollTitle, 2, 140)
@@ -271,6 +293,7 @@ service cloud.firestore {
         && isValidOptionalString(data.country, 80)
         && isValidRequiredString(data.coaNumber, 3, 40)
         && isValidOptionalString(data.image, 250000)
+        && (!('sampleImages' in data) || (data.sampleImages is list && data.sampleImages.size() >= 1 && data.sampleImages.size() <= 6))
         && isValidRequiredString(data.adoptedAtIso, 8, 64)
         && isValidRequiredString(data.adoptedAtLabel, 4, 80)
         && isValidOptionalString(data.storyNote, 400)
@@ -347,7 +370,7 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && (settingId == 'auth' || settingId == 'contact' || settingId == 'emailDesign');
+      allow get: if isValidId(settingId) && (settingId == 'auth' || settingId == 'contact' || settingId == 'emailDesign' || settingId == 'watermark');
       allow list: if false;
 
       allow create: if isAdmin()
@@ -357,7 +380,8 @@ service cloud.firestore {
         && (
           (settingId == 'auth' && isValidAuthSettings(incoming())) ||
           (settingId == 'contact' && isValidContactSettings(incoming())) ||
-          (settingId == 'emailDesign' && isValidEmailDesignSettings(incoming()))
+          (settingId == 'emailDesign' && isValidEmailDesignSettings(incoming())) ||
+          (settingId == 'watermark' && isValidWatermarkSettings(incoming()))
         );
 
       allow update: if isAdmin()
@@ -379,6 +403,11 @@ service cloud.firestore {
               'brandTagline', 'greetingPrefix', 'signatureLine', 'footerNotice',
               'autoSendCartAdd', 'autoSendCustomDoll', 'autoSendAdoptDoll',
               'autoSendAccessories', 'autoSendDiscount', 'updatedBy', 'updatedAt'
+            ])) ||
+          (settingId == 'watermark' && isValidWatermarkSettings(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'text', 'subtext', 'style', 'position',
+              'tone', 'size', 'opacity', 'rotation', 'updatedBy', 'updatedAt'
             ]))
         );
 
@@ -446,11 +475,13 @@ service cloud.firestore {
       allow get: if isValidId(recordId);
       allow list: if true;
 
-      allow create: if isVerifiedUser()
-        && isValidId(recordId)
+      allow create: if isValidId(recordId)
         && isValidAdoptionRecord(incoming())
-        && incoming().createdBy == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (isSignedIn() && incoming().createdBy == request.auth.uid) ||
+          (!isSignedIn() && incoming().createdBy == 'guest')
+        );
 
       allow update: if isAdmin()
         && isValidId(recordId)
@@ -581,15 +612,17 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
 
-      allow create: if isVerifiedUser()
-        && isValidId(orderId)
+      allow create: if isValidId(orderId)
         && isValidOrder(incoming())
-        && incoming().userId == request.auth.uid
         && incoming().status == 'Pending Review'
         && incoming().trackingNumber == ''
         && incoming().adminNotes == ''
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedIn() && incoming().userId == request.auth.uid) ||
+          (!isSignedIn() && incoming().userId == 'guest')
+        );
 
       allow update: if isVerifiedUser()
         && isValidId(orderId)

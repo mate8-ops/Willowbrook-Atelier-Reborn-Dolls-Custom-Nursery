@@ -59,7 +59,6 @@ import {
   CartItem,
   ContactSettings,
   CustomDollSpecs,
-  DiscountRule,
   DispatchedEmail,
   EmailDesignSettings,
   EmailEventType,
@@ -73,6 +72,7 @@ import {
   SearchedProductCandidate,
   SyncedUserCart,
   UserProfile,
+  WatermarkSettings,
 } from './types';
 import { LEGACY_SEED_IDS, SEED_DOLLS, STUDIO_ASSETS } from './data/seedDolls';
 import { SEED_REVIEWS } from './data/seedReviews';
@@ -85,11 +85,18 @@ import {
 import { formatCurrency } from './utils/imageHelpers';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ResilientImage } from './components/ResilientImage';
+import {
+  DEFAULT_WATERMARK_SETTINGS,
+  WATERMARK_CACHE_KEY,
+  WatermarkConfig,
+  WatermarkOverlay,
+  normalizeWatermarkSettings,
+} from './components/WatermarkOverlay';
 import { ProductDetailPage } from './components/ProductDetailPage';
 import { CustomOrderStudio } from './components/CustomOrderStudio';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthPage } from './components/AuthPage';
-import { ActiveDiscountPreview, CartCheckoutPage } from './components/CartCheckoutPage';
+import { CartCheckoutPage } from './components/CartCheckoutPage';
 import { CollectorAccountPage } from './components/CollectorAccountPage';
 import { AdoptionRegistryPage } from './components/AdoptionRegistryPage';
 import {
@@ -144,9 +151,102 @@ const INFO_PAGE_IDS: InfoPageId[] = [
 
 const EASE_EDITORIAL: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const DRAFT_STORAGE_KEY = 'willowbrook_pending_reg';
-const CATALOG_CACHE_KEY = 'willowbrook_catalog_cache_v8';
+const CATALOG_CACHE_KEY = 'willowbrook_catalog_cache_v11';
+const BRAND_SETTINGS_CACHE_KEY = 'willowbrook_brand_settings_v1';
 const LEGACY_SEED_ID_SET = new Set<string>(LEGACY_SEED_IDS);
 const REMOVED_IMAGE_SUFFIX_RE = /doll-tennis-shoes-(?:pink|white)-white-2\.jpg$/i;
+const WATERMARKED_ADOPTION_RE =
+  /\/(?:ml-|art-|pack3_|pack4_)|wishes-dreams|puppy-pal|big-boy|swaddlers-rose|reaching-for-stars|lelou|alena|kairi|chrissy|bambi|jayla|andi|lily-heirloom|cuddle-/i;
+
+function readCachedContactSettings(): ContactSettings {
+  try {
+    const raw = localStorage.getItem(BRAND_SETTINGS_CACHE_KEY);
+    if (!raw) return DEFAULT_CONTACT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<ContactSettings>;
+    return {
+      studioName: parsed.studioName?.trim() || DEFAULT_CONTACT_SETTINGS.studioName,
+      email: parsed.email?.trim() || DEFAULT_CONTACT_SETTINGS.email,
+      phone: parsed.phone !== undefined ? parsed.phone : DEFAULT_CONTACT_SETTINGS.phone,
+      address: parsed.address?.trim() || DEFAULT_CONTACT_SETTINGS.address,
+      hours: parsed.hours?.trim() || DEFAULT_CONTACT_SETTINGS.hours,
+      responseNotice:
+        parsed.responseNotice?.trim() || DEFAULT_CONTACT_SETTINGS.responseNotice,
+      supportHighlight:
+        parsed.supportHighlight !== undefined
+          ? parsed.supportHighlight
+          : DEFAULT_CONTACT_SETTINGS.supportHighlight,
+    };
+  } catch {
+    return DEFAULT_CONTACT_SETTINGS;
+  }
+}
+
+function writeCachedContactSettings(settings: ContactSettings): void {
+  try {
+    localStorage.setItem(BRAND_SETTINGS_CACHE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+function readCachedWatermarkSettings(): WatermarkConfig {
+  try {
+    const raw = localStorage.getItem(WATERMARK_CACHE_KEY);
+    if (!raw) return DEFAULT_WATERMARK_SETTINGS;
+    return normalizeWatermarkSettings(JSON.parse(raw) as Partial<WatermarkConfig>);
+  } catch {
+    return DEFAULT_WATERMARK_SETTINGS;
+  }
+}
+
+function writeCachedWatermarkSettings(settings: WatermarkConfig): void {
+  try {
+    localStorage.setItem(WATERMARK_CACHE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+const BAG_STORAGE_KEY = 'willowbrook_bag_v1';
+const GUEST_ORDERS_STORAGE_KEY = 'willowbrook_guest_orders_v1';
+
+function readCachedCart(): CartItem[] {
+  try {
+    const raw = localStorage.getItem(BAG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CartItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedCart(items: CartItem[]): void {
+  try {
+    localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+function readGuestOrders(): Order[] {
+  try {
+    const raw = localStorage.getItem(GUEST_ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Order[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGuestOrders(items: Order[]): void {
+  try {
+    localStorage.setItem(GUEST_ORDERS_STORAGE_KEY, JSON.stringify(items.slice(0, 25)));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
 
 function isInfoPage(page: AppPage): page is InfoPageId {
   return (INFO_PAGE_IDS as string[]).includes(page);
@@ -221,14 +321,16 @@ function MainApp() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [carts, setCarts] = useState<SyncedUserCart[]>([]);
-  const [discounts, setDiscounts] = useState<DiscountRule[]>([]);
   const [adoptionRecords, setAdoptionRecords] = useState<AdoptionRecord[]>([]);
   const [emailDesign, setEmailDesign] = useState<
     Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
   >(DEFAULT_EMAIL_DESIGN);
   const [dispatchedEmails, setDispatchedEmails] = useState<DispatchedEmail[]>([]);
-  const [contactSettings, setContactSettings] = useState<ContactSettings>(
-    DEFAULT_CONTACT_SETTINGS
+  const [contactSettings, setContactSettings] = useState<ContactSettings>(() =>
+    readCachedContactSettings()
+  );
+  const [watermarkSettings, setWatermarkSettings] = useState<WatermarkConfig>(() =>
+    readCachedWatermarkSettings()
   );
 
   const [activePage, setActivePage] = useState<AppPage>('home');
@@ -245,8 +347,13 @@ function MainApp() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [hoveredProductId, setHoveredProductId] = useState<string | null>(null);
   const [customPreselect, setCustomPreselect] = useState<Product | null>(null);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>(() => readCachedCart());
+  const [guestOrders, setGuestOrders] = useState<Order[]>(() => readGuestOrders());
   const [storeMenuOpen, setStoreMenuOpen] = useState(false);
+
+  useEffect(() => {
+    writeCachedCart(cart);
+  }, [cart]);
 
   const pendingRegRef = useRef<Record<string, PendingProfileDraft>>({});
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -413,42 +520,30 @@ function MainApp() {
           }
         }
 
-        const stockOrDiscountSyncs = SEED_DOLLS.filter((seed) => {
-          const existing = existingDocs.get(seed.id);
+        const priceOrStockSyncs = SEED_DOLLS.filter((seed) => {
+          const existing = existingDocs.get(seed.id) as Record<string, unknown> | undefined;
           if (!existing) return false;
           const needsStockBoost = Number(existing.stock ?? 0) < seed.stock;
-          const needsDiscountSync =
-            Boolean(seed.compareAtPrice && seed.compareAtPrice > seed.price) &&
-            (existing.compareAtPrice !== seed.compareAtPrice || existing.price !== seed.price);
-          return needsStockBoost || needsDiscountSync;
+          const hasLegacyDiscount =
+            existing.compareAtPrice !== undefined ||
+            existing.discountPercent !== undefined ||
+            Number(existing.price ?? 0) !== seed.price;
+          return needsStockBoost || hasLegacyDiscount;
         });
-        if (stockOrDiscountSyncs.length > 0) {
-          for (let i = 0; i < stockOrDiscountSyncs.length; i += 10) {
-            const batch = stockOrDiscountSyncs.slice(i, i + 10);
+        if (priceOrStockSyncs.length > 0) {
+          for (let i = 0; i < priceOrStockSyncs.length; i += 10) {
+            const batch = priceOrStockSyncs.slice(i, i + 10);
             await Promise.all(
               batch.map((seed) => {
                 const existing = existingDocs.get(seed.id);
                 const nextStock = Math.max(Number(existing?.stock ?? 0), seed.stock);
-                const promoPatch =
-                  seed.compareAtPrice && seed.compareAtPrice > seed.price
-                    ? {
-                        price: seed.price,
-                        compareAtPrice: seed.compareAtPrice,
-                        discountPercent:
-                          seed.discountPercent ||
-                          Math.max(
-                            1,
-                            Math.round(
-                              ((seed.compareAtPrice - seed.price) / seed.compareAtPrice) * 100
-                            )
-                          ),
-                      }
-                    : {};
                 return setDoc(
                   doc(db, 'products', seed.id),
                   {
                     stock: nextStock,
-                    ...promoPatch,
+                    price: seed.price,
+                    compareAtPrice: deleteField(),
+                    discountPercent: deleteField(),
                     updatedAt: serverTimestamp(),
                   },
                   { merge: true }
@@ -457,25 +552,47 @@ function MainApp() {
             );
           }
         }
+
+        // Remove any legacy discounts collection rules so zero storewide discounts remain
+        const discSnap = await getDocs(collection(db, 'discounts'));
+        if (!discSnap.empty) {
+          await Promise.all(discSnap.docs.map((d) => deleteDoc(doc(db, 'discounts', d.id))));
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'products');
       }
 
-      // Seed missing historical adoption records & refresh replaced watermarked entries
+      // Purge watermarked/outdated adoption records & sync dedicated adopted sample galleries
       try {
         const histSnap = await getDocs(collection(db, 'adoptionHistory'));
         const existingHist = new Map(
           histSnap.docs.map((d) => [d.id, d.data() as Partial<AdoptionRecord>])
         );
+        const seedHistMap = new Map(SEED_ADOPTION_HISTORY.map((h) => [h.id, h]));
+
+        const staleHistDeletes = histSnap.docs
+          .filter((d) => {
+            const data = d.data() as Partial<AdoptionRecord>;
+            const img = String(data.image || '');
+            if (WATERMARKED_ADOPTION_RE.test(img)) return true;
+            if (d.id.startsWith('adopt-hist-') && !seedHistMap.has(d.id)) return true;
+            return false;
+          })
+          .map((d) => deleteDoc(doc(db, 'adoptionHistory', d.id)));
+        if (staleHistDeletes.length > 0) {
+          await Promise.all(staleHistDeletes);
+        }
+
         const histToSync = SEED_ADOPTION_HISTORY.filter((h) => {
           const cur = existingHist.get(h.id);
           if (!cur) return true;
           const img = String(cur.image || '');
+          const curSamples = Array.isArray(cur.sampleImages) ? cur.sampleImages : [];
           return (
-            img.includes('/src/assets/images/real/ml-') ||
-            img.includes('/src/assets/images/real/pack3_') ||
-            img.includes('/src/assets/images/real/pack4_') ||
-            (img !== h.image && cur.dollTitle !== h.dollTitle)
+            WATERMARKED_ADOPTION_RE.test(img) ||
+            img !== h.image ||
+            cur.dollTitle !== h.dollTitle ||
+            curSamples.length !== (h.sampleImages?.length || 0)
           );
         });
         for (let i = 0; i < histToSync.length; i += 8) {
@@ -494,6 +611,7 @@ function MainApp() {
                   country: rec.country,
                   coaNumber: rec.coaNumber,
                   image: rec.image,
+                  sampleImages: rec.sampleImages || [rec.image],
                   adoptedAtIso: rec.adoptedAtIso,
                   adoptedAtLabel: rec.adoptedAtLabel,
                   storyNote: rec.storyNote,
@@ -593,24 +711,30 @@ function MainApp() {
     return () => unsub();
   }, []);
 
-  // 2b. Public Contact Info Listener (/settings/contact)
+  // 2b. Public Contact Info & Website Name Listener (/settings/contact)
   useEffect(() => {
     const unsub = onSnapshot(
       doc(db, 'settings', 'contact'),
       (snap) => {
         if (snap.exists()) {
           const data = snap.data() as Partial<ContactSettings>;
-          setContactSettings({
-            studioName: data.studioName || DEFAULT_CONTACT_SETTINGS.studioName,
+          const nextSettings: ContactSettings = {
+            studioName: data.studioName?.trim() || DEFAULT_CONTACT_SETTINGS.studioName,
             email: data.email || DEFAULT_CONTACT_SETTINGS.email,
-            phone: data.phone || DEFAULT_CONTACT_SETTINGS.phone,
+            phone: data.phone !== undefined ? data.phone : DEFAULT_CONTACT_SETTINGS.phone,
             address: data.address || DEFAULT_CONTACT_SETTINGS.address,
             hours: data.hours || DEFAULT_CONTACT_SETTINGS.hours,
             responseNotice: data.responseNotice || DEFAULT_CONTACT_SETTINGS.responseNotice,
-            supportHighlight: data.supportHighlight || DEFAULT_CONTACT_SETTINGS.supportHighlight,
-          });
+            supportHighlight:
+              data.supportHighlight !== undefined
+                ? data.supportHighlight
+                : DEFAULT_CONTACT_SETTINGS.supportHighlight,
+          };
+          setContactSettings(nextSettings);
+          writeCachedContactSettings(nextSettings);
         } else {
           setContactSettings(DEFAULT_CONTACT_SETTINGS);
+          writeCachedContactSettings(DEFAULT_CONTACT_SETTINGS);
         }
       },
       () => {
@@ -619,6 +743,28 @@ function MainApp() {
     );
     return () => unsub();
   }, []);
+
+  // Keep browser tab <title> and OpenGraph title synced with live website name
+  useEffect(() => {
+    const siteName = contactSettings.studioName?.trim() || DEFAULT_CONTACT_SETTINGS.studioName;
+    let nextTitle = `${siteName} — Reborn Dolls & Custom Nursery`;
+    if (activePage === 'product' && selectedProduct) {
+      nextTitle = `${selectedProduct.title} — ${siteName}`;
+    } else if (activePage === 'store') {
+      nextTitle = `Store — ${siteName}`;
+    } else if (activePage === 'admin') {
+      nextTitle = `${siteName} Administration`;
+    } else if (activePage === 'custom-order') {
+      nextTitle = `Custom Order Studio — ${siteName}`;
+    } else if (activePage === 'adopted-history') {
+      nextTitle = `Adoption Registry — ${siteName}`;
+    }
+    document.title = nextTitle;
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    if (ogTitle) {
+      ogTitle.setAttribute('content', `${siteName} — Reborn Dolls & Custom Nursery`);
+    }
+  }, [contactSettings.studioName, activePage, selectedProduct]);
 
   // 2c. Public Email Design Settings Listener (/settings/emailDesign)
   useEffect(() => {
@@ -664,7 +810,28 @@ function MainApp() {
     return () => unsub();
   }, []);
 
-  // 2d. Public Adoption History & Discounts Listeners
+  // 2c-ii. Public Store Watermark Settings Listener (/settings/watermark)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'watermark'),
+      (snap) => {
+        if (snap.exists()) {
+          const next = normalizeWatermarkSettings(snap.data() as Partial<WatermarkSettings>);
+          setWatermarkSettings(next);
+          writeCachedWatermarkSettings(next);
+        } else {
+          setWatermarkSettings(DEFAULT_WATERMARK_SETTINGS);
+          writeCachedWatermarkSettings(DEFAULT_WATERMARK_SETTINGS);
+        }
+      },
+      () => {
+        setWatermarkSettings(DEFAULT_WATERMARK_SETTINGS);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // 2d. Public Adoption History Listener
   useEffect(() => {
     const unsubHistory = onSnapshot(
       collection(db, 'adoptionHistory'),
@@ -680,24 +847,8 @@ function MainApp() {
       }
     );
 
-    const unsubDiscounts = onSnapshot(
-      collection(db, 'discounts'),
-      (snap) => {
-        const list: DiscountRule[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<DiscountRule, 'id'>),
-        }));
-        list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-        setDiscounts(list);
-      },
-      () => {
-        setDiscounts([]);
-      }
-    );
-
     return () => {
       unsubHistory();
-      unsubDiscounts();
     };
   }, []);
 
@@ -862,7 +1013,7 @@ function MainApp() {
     const itemTitles = cart.map((c) => c.product.title).slice(0, 50);
     setDoc(cartRef, {
       userId: currentUser.uid,
-      userEmail: currentUser.email || 'collector@willowbrookatelier.com',
+      userEmail: currentUser.email || 'collector@willowbrooknursery.com',
       userName: userProfile?.displayName || currentUser.displayName || 'Collector',
       itemCount,
       subtotal,
@@ -991,6 +1142,21 @@ function MainApp() {
         updatedBy: currentUser.uid,
         updatedAt: serverTimestamp(),
       });
+      setContactSettings(settings);
+      writeCachedContactSettings(settings);
+      try {
+        const token = await currentUser.getIdToken();
+        await fetch('/api/admin/brand', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ studioName: settings.studioName }),
+        });
+      } catch {
+        // Non-blocking server brand cache sync
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/contact');
     }
@@ -1230,27 +1396,39 @@ function MainApp() {
     [mergedReviews]
   );
 
-  // Merge Firestore adoption history with seeded provenance archive
+  // Merge Firestore adoption history with seeded provenance archive (strictly clean & watermark-free)
   const mergedAdoptionHistory = useMemo(() => {
     const seedById = new Map(SEED_ADOPTION_HISTORY.map((rec) => [rec.id, rec]));
+    const storeDollImgSet = new Set(SEED_DOLLS.flatMap((d) => d.images));
     const map = new Map<string, AdoptionRecord>();
     for (const rec of SEED_ADOPTION_HISTORY) {
       map.set(rec.id, rec);
     }
     for (const rec of adoptionRecords) {
       const img = String(rec.image || '');
-      if (
-        img.includes('/src/assets/images/real/ml-') ||
-        img.includes('/src/assets/images/real/pack3_') ||
-        img.includes('/src/assets/images/real/pack4_')
-      ) {
+      if (WATERMARKED_ADOPTION_RE.test(img)) {
         const cleanSeed = seedById.get(rec.id);
-        if (cleanSeed) {
-          map.set(rec.id, cleanSeed);
-        }
+        if (cleanSeed) map.set(rec.id, cleanSeed);
         continue;
       }
-      map.set(rec.id, rec);
+      const cleanSeed = seedById.get(rec.id);
+      if (cleanSeed && storeDollImgSet.has(img)) {
+        map.set(rec.id, cleanSeed);
+        continue;
+      }
+      if (rec.id.startsWith('adopt-hist-') && !cleanSeed) {
+        continue;
+      }
+      const rawSamples = Array.isArray(rec.sampleImages)
+        ? rec.sampleImages.filter((s) => s && !WATERMARKED_ADOPTION_RE.test(String(s)))
+        : [];
+      map.set(rec.id, {
+        ...rec,
+        sampleImages:
+          rawSamples.length > 0
+            ? rawSamples
+            : cleanSeed?.sampleImages || (img ? [img] : []),
+      });
     }
     return Array.from(map.values()).sort(
       (a, b) => (Date.parse(b.adoptedAtIso) || 0) - (Date.parse(a.adoptedAtIso) || 0)
@@ -1269,7 +1447,7 @@ function MainApp() {
     return map;
   }, [publishedReviews]);
 
-  // Catalog & Derived Lists (reads live Firestore /products; filters out removed legacy IDs & stale thumbnails)
+  // Catalog & Derived Lists (reads live Firestore /products; filters out legacy IDs & stale thumbnails; regular prices only)
   const catalogProducts = useMemo(() => {
     const seedMap = new Map(SEED_DOLLS.map((d) => [d.id, d]));
     const sanitizeProducts = (rawList: Product[]) => {
@@ -1280,27 +1458,27 @@ function MainApp() {
             ? p.images.filter((img) => !REMOVED_IMAGE_SUFFIX_RE.test(String(img)))
             : [];
           const seedFallback = seedMap.get(p.id);
-          const withCleanImgs =
-            cleanImgs.length > 0 || !seedFallback
-              ? { ...p, images: cleanImgs.length > 0 ? cleanImgs : p.images }
-              : { ...p, images: seedFallback.images };
+          const rawRec = p as unknown as Record<string, unknown>;
+          const restoredPrice = seedFallback
+            ? seedFallback.price
+            : typeof rawRec.compareAtPrice === 'number' && rawRec.compareAtPrice > p.price
+            ? Number(rawRec.compareAtPrice)
+            : p.price;
 
-          if (
-            seedFallback &&
-            seedFallback.compareAtPrice &&
-            seedFallback.compareAtPrice > seedFallback.price &&
-            withCleanImgs.compareAtPrice === undefined &&
-            withCleanImgs.price === seedFallback.compareAtPrice
-          ) {
-            return {
-              ...withCleanImgs,
-              price: seedFallback.price,
-              compareAtPrice: seedFallback.compareAtPrice,
-              discountPercent: seedFallback.discountPercent,
-              stock: Math.max(Number(withCleanImgs.stock || 0), seedFallback.stock),
-            };
-          }
-          return withCleanImgs;
+          const cleanProduct: Product = {
+            ...p,
+            price: restoredPrice,
+            images:
+              cleanImgs.length > 0
+                ? cleanImgs
+                : seedFallback
+                ? seedFallback.images
+                : p.images,
+            stock: seedFallback ? Math.max(Number(p.stock || 0), seedFallback.stock) : p.stock,
+          };
+          delete (cleanProduct as unknown as Record<string, unknown>).compareAtPrice;
+          delete (cleanProduct as unknown as Record<string, unknown>).discountPercent;
+          return cleanProduct;
         });
 
       const presentIds = new Set(filtered.map((p) => p.id));
@@ -1367,49 +1545,6 @@ function MainApp() {
     return [...sameCategory, ...remaining].slice(0, 4);
   }, [publicCatalogProducts, selectedProduct]);
 
-  // Best active automatic discount for the current cart & user
-  const bestActiveDiscount = useMemo<ActiveDiscountPreview | null>(() => {
-    const subtotal = cart.reduce((s, item) => s + item.product.price * item.quantity, 0);
-    if (subtotal <= 0) return null;
-
-    let winner: ActiveDiscountPreview | null = null;
-    for (const rule of discounts) {
-      if (!rule.active) continue;
-      if (subtotal < (rule.minSubtotal || 0)) continue;
-
-      let eligible = false;
-      if (rule.scope === 'general') {
-        eligible = true;
-      } else if (rule.scope === 'all-users') {
-        eligible = Boolean(currentUser && currentUser.emailVerified);
-      } else if (rule.scope === 'cart-users') {
-        eligible = cart.length > 0;
-      } else if (rule.scope === 'selected-users') {
-        eligible = Boolean(
-          currentUser &&
-            currentUser.emailVerified &&
-            Array.isArray(rule.targetUserIds) &&
-            rule.targetUserIds.includes(currentUser.uid)
-        );
-      }
-
-      if (!eligible) continue;
-
-      const rawAmount =
-        rule.discountType === 'percent'
-          ? Number(((subtotal * rule.value) / 100).toFixed(2))
-          : Math.min(subtotal, Number(rule.value.toFixed(2)));
-      if (rawAmount <= 0) continue;
-
-      const label =
-        rule.discountType === 'percent' ? `${rule.value}% Off` : `${formatCurrency(rule.value)} Off`;
-      if (!winner || rawAmount > winner.amount) {
-        winner = { rule, amount: rawAmount, label };
-      }
-    }
-    return winner;
-  }, [cart, discounts, currentUser]);
-
   // Automatic Branded Email Dispatch & Archive Helper
   const dispatchBrandedEmail = useCallback(
     async (opts: {
@@ -1436,7 +1571,7 @@ function MainApp() {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            to: opts.recipientEmail,
+            recipientEmail: opts.recipientEmail,
             subject: built.subject,
             htmlBody: built.htmlBody,
           }),
@@ -1538,32 +1673,30 @@ function MainApp() {
     return tail.slice(0, 75);
   };
 
-  // Order Submission (Standard Cart)
+  // Order Submission (Standard Cart — Guest or Signed-In Collector)
   const handleSubmitCartOrder = async (details: {
     customerName: string;
+    customerEmail: string;
     customerPhone: string;
     shippingAddress: string;
   }): Promise<Order> => {
-    if (!currentUser || !currentUser.emailVerified) {
-      throw new Error('Verified email account required to submit an adoption order.');
-    }
     const itemsSnapshot = [...cart];
+    if (itemsSnapshot.length === 0) {
+      throw new Error('Your adoption bag is empty.');
+    }
     const subtotal = itemsSnapshot.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
-    const discountApplied = bestActiveDiscount
-      ? Math.min(subtotal, bestActiveDiscount.amount)
-      : 0;
-    const discountCode = bestActiveDiscount ? bestActiveDiscount.rule.code : '';
-    const discountedSubtotal = Math.max(0, subtotal - discountApplied);
     const shippingCost = subtotal >= 500 || subtotal === 0 ? 0 : 28;
-    const totalAmount = Number((discountedSubtotal + shippingCost).toFixed(2));
+    const totalAmount = Number((subtotal + shippingCost).toFixed(2));
     const orderId = `ord-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const orderNumber = `WB-${Math.floor(1000 + Math.random() * 9000)}`;
+    const actorId = currentUser ? currentUser.uid : 'guest';
+    const buyerEmail = (details.customerEmail || currentUser?.email || '').trim().slice(0, 160);
 
     const orderPayload: Omit<Order, 'id' | 'createdAt' | 'updatedAt'> = {
       orderNumber,
-      userId: currentUser.uid,
+      userId: actorId,
       customerName: details.customerName,
-      customerEmail: currentUser.email || '',
+      customerEmail: buyerEmail,
       customerPhone: details.customerPhone,
       shippingAddress: details.shippingAddress,
       orderType: 'standard',
@@ -1578,8 +1711,6 @@ function MainApp() {
         isCustom: false,
       })),
       subtotal,
-      discountApplied,
-      discountCode,
       shippingCost,
       totalAmount,
       trackingNumber: '',
@@ -1633,17 +1764,18 @@ function MainApp() {
             country,
             coaNumber: `COA-${orderNumber}-${idx + 1}`,
             image: c.product.images[0] || '',
+            sampleImages: c.product.images.slice(0, 6),
             adoptedAtIso,
             adoptedAtLabel,
             storyNote: `Adopted via ${orderNumber} · ${c.product.material} (${c.product.sizeInches}").`,
-            createdBy: currentUser.uid,
+            createdBy: actorId,
             createdAt: serverTimestamp(),
           });
         })
       ).catch(() => {});
 
-      // Dispatch automatic branded confirmation email(s)
-      if (currentUser.email) {
+      // Dispatch automatic branded confirmation email(s) for verified accounts
+      if (currentUser && currentUser.emailVerified && currentUser.email) {
         if (dollCartItems.length > 0 && emailDesign.autoSendAdoptDoll) {
           dispatchBrandedEmail({
             userId: currentUser.uid,
@@ -1680,33 +1812,42 @@ function MainApp() {
         }
       }
 
+      const savedOrder: Order = { id: orderId, ...orderPayload };
+      if (!currentUser || !currentUser.emailVerified) {
+        setGuestOrders((prev) => {
+          const next = [savedOrder, ...prev].slice(0, 25);
+          writeGuestOrders(next);
+          return next;
+        });
+      }
+
       setCart([]);
-      return { id: orderId, ...orderPayload };
+      return savedOrder;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
     }
   };
 
-  // Order Submission (Custom Doll Commission)
+  // Order Submission (Custom Doll Commission — Guest or Signed-In Collector)
   const handleSubmitCustomOrder = async (payload: {
     customerName: string;
+    customerEmail: string;
     customerPhone: string;
     shippingAddress: string;
     customSpecs: CustomDollSpecs;
     estimatedPrice: number;
     previewImage: string;
   }): Promise<Order> => {
-    if (!currentUser || !currentUser.emailVerified) {
-      throw new Error('Verified email account required to submit a custom commission.');
-    }
     const orderId = `cust-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const orderNumber = `WBC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const actorId = currentUser ? currentUser.uid : 'guest';
+    const buyerEmail = (payload.customerEmail || currentUser?.email || '').trim().slice(0, 160);
 
     const orderPayload: Omit<Order, 'id' | 'createdAt' | 'updatedAt'> = {
       orderNumber,
-      userId: currentUser.uid,
+      userId: actorId,
       customerName: payload.customerName,
-      customerEmail: currentUser.email || '',
+      customerEmail: buyerEmail,
       customerPhone: payload.customerPhone,
       shippingAddress: payload.shippingAddress,
       orderType: 'custom',
@@ -1756,21 +1897,29 @@ function MainApp() {
       await setDoc(doc(db, 'adoptionHistory', `adp-cust-${Date.now().toString(36)}`), {
         dollTitle: `Bespoke ${payload.customSpecs.baseSculpt}`.slice(0, 140),
         sculptName: payload.customSpecs.baseSculpt.slice(0, 100),
-        artist: 'Willowbrook Custom Bench',
+        artist: `${contactSettings.studioName} Custom Bench`.slice(0, 80),
         category: 'Custom Commission',
         editionType: 'Bespoke Commission',
         collectorName: collectorPublicName,
         country: extractSafeCountryFromAddress(payload.shippingAddress),
         coaNumber: `COA-${orderNumber}`,
-        image: payload.previewImage || STUDIO_ASSETS.alanna1,
+        image:
+          payload.previewImage || '/src/assets/images/adopted_sample_eloise_1797114000722.jpg',
+        sampleImages: payload.previewImage
+          ? [payload.previewImage]
+          : [
+              '/src/assets/images/adopted_sample_eloise_1797114000722.jpg',
+              '/src/assets/images/adopted_samples/eloise-detail-1.jpg',
+              '/src/assets/images/adopted_samples/eloise-detail-2.jpg',
+            ],
         adoptedAtIso,
         adoptedAtLabel,
         storyNote: `Custom commission: ${payload.customSpecs.sizeInches}" ${payload.customSpecs.material}, ${payload.customSpecs.hairColor} mohair.`,
-        createdBy: currentUser.uid,
+        createdBy: actorId,
         createdAt: serverTimestamp(),
       }).catch(() => {});
 
-      if (currentUser.email && emailDesign.autoSendCustomDoll) {
+      if (currentUser && currentUser.emailVerified && currentUser.email && emailDesign.autoSendCustomDoll) {
         dispatchBrandedEmail({
           userId: currentUser.uid,
           recipientEmail: currentUser.email,
@@ -1790,7 +1939,16 @@ function MainApp() {
         }).catch(() => {});
       }
 
-      return { id: orderId, ...orderPayload };
+      const savedOrder: Order = { id: orderId, ...orderPayload };
+      if (!currentUser || !currentUser.emailVerified) {
+        setGuestOrders((prev) => {
+          const next = [savedOrder, ...prev].slice(0, 25);
+          writeGuestOrders(next);
+          return next;
+        });
+      }
+
+      return savedOrder;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
     }
@@ -1857,20 +2015,14 @@ function MainApp() {
       .replace(/^-|-$/g, '')
       .slice(0, 40);
     const id = `${slug || 'doll'}-${Date.now().toString(36)}`;
-    const hasDiscount =
-      typeof data.compareAtPrice === 'number' &&
-      Number.isFinite(data.compareAtPrice) &&
-      data.compareAtPrice > data.price;
     const writeData: Record<string, unknown> = {
       ...data,
       createdBy: currentUser.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (!hasDiscount) {
-      delete writeData.compareAtPrice;
-      delete writeData.discountPercent;
-    }
+    delete writeData.compareAtPrice;
+    delete writeData.discountPercent;
     try {
       await ensureSeedDollsPersisted();
       await setDoc(doc(db, 'products', id), writeData);
@@ -1884,10 +2036,6 @@ function MainApp() {
     data: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>
   ) => {
     if (!currentUser) return;
-    const hasDiscount =
-      typeof data.compareAtPrice === 'number' &&
-      Number.isFinite(data.compareAtPrice) &&
-      data.compareAtPrice > data.price;
     try {
       await ensureSeedDollsPersisted();
       const existingSnap = await getDoc(doc(db, 'products', productId));
@@ -1898,20 +2046,16 @@ function MainApp() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
-        if (!hasDiscount) {
-          delete createData.compareAtPrice;
-          delete createData.discountPercent;
-        }
+        delete createData.compareAtPrice;
+        delete createData.discountPercent;
         await setDoc(doc(db, 'products', productId), createData);
       } else {
         const updateData: Record<string, unknown> = {
           ...data,
+          compareAtPrice: deleteField(),
+          discountPercent: deleteField(),
           updatedAt: serverTimestamp(),
         };
-        if (!hasDiscount) {
-          updateData.compareAtPrice = deleteField();
-          updateData.discountPercent = deleteField();
-        }
         await updateDoc(doc(db, 'products', productId), updateData);
       }
     } catch (err) {
@@ -1924,8 +2068,6 @@ function MainApp() {
     const baseSlug = product.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
     const newId = `${baseSlug}-copy-${Date.now().toString(36)}`;
     const copyTitle = `${product.title} (Copy)`.slice(0, 120);
-    const hasDiscount =
-      typeof product.compareAtPrice === 'number' && product.compareAtPrice > product.price;
     try {
       await ensureSeedDollsPersisted();
       await setDoc(doc(db, 'products', newId), {
@@ -1934,21 +2076,6 @@ function MainApp() {
         sculptor: product.sculptor,
         category: product.category,
         price: product.price,
-        ...(hasDiscount
-          ? {
-              compareAtPrice: product.compareAtPrice,
-              discountPercent:
-                product.discountPercent ||
-                Math.max(
-                  1,
-                  Math.round(
-                    ((Number(product.compareAtPrice) - product.price) /
-                      Number(product.compareAtPrice)) *
-                      100
-                  )
-                ),
-            }
-          : {}),
         sizeInches: product.sizeInches,
         weightLbs: product.weightLbs,
         material: product.material,
@@ -1994,12 +2121,18 @@ function MainApp() {
           batch.map((doll) =>
             setDoc(doc(db, 'products', doll.id), {
               ...doll,
+              compareAtPrice: deleteField(),
+              discountPercent: deleteField(),
               createdBy: currentUser.uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             })
           )
         );
+      }
+      const discSnap = await getDocs(collection(db, 'discounts'));
+      if (!discSnap.empty) {
+        await Promise.all(discSnap.docs.map((d) => deleteDoc(doc(db, 'discounts', d.id))));
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'products');
@@ -2060,7 +2193,7 @@ function MainApp() {
         await setDoc(doc(db, 'products', prodId), {
           title: clampStr(cand.title, 2, 120, 'Imported Reborn Doll'),
           sculptName: clampStr(cand.sculptName, 2, 100, `${safeSize}" Sculpt`),
-          sculptor: clampStr(cand.sculptor, 2, 80, 'Atelier Sculptor'),
+          sculptor: clampStr(cand.sculptor, 2, 80, 'Willowbrook Nursery Artist'),
           category: cand.category,
           price: Number(safePrice.toFixed(2)),
           sizeInches: safeSize,
@@ -2155,97 +2288,13 @@ function MainApp() {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data?.error || 'Could not update partner API state on server.');
+      throw new Error(data?.error || 'Could not update partner feed state on server.');
     }
     await updateDoc(doc(db, 'users', user.uid), {
       apiAccessEnabled: enabled,
       ...(enabled ? {} : { apiKeyPrefix: '' }),
       updatedAt: serverTimestamp(),
     });
-  };
-
-  const handleSendDiscountEmailsForRule = async (
-    rule: Pick<
-      DiscountRule,
-      'scope' | 'targetUserIds' | 'code' | 'discountType' | 'value' | 'description'
-    >
-  ): Promise<number> => {
-    if (!currentUser || !isAdmin) return 0;
-    let targets: UserProfile[] = [];
-    if (rule.scope === 'cart-users') {
-      const cartUserIds = new Set(carts.map((c) => c.userId));
-      targets = users.filter((u) => cartUserIds.has(u.uid));
-    } else if (rule.scope === 'selected-users') {
-      const idSet = new Set(rule.targetUserIds || []);
-      targets = users.filter((u) => idSet.has(u.uid));
-    } else {
-      targets = users;
-    }
-
-    const label =
-      rule.discountType === 'percent'
-        ? `${rule.value}% Off Collector Savings`
-        : `${formatCurrency(rule.value)} Off Collector Savings`;
-
-    let sentCount = 0;
-    for (const target of targets) {
-      if (!target.email) continue;
-      await dispatchBrandedEmail({
-        userId: target.uid,
-        recipientEmail: target.email,
-        recipientName: target.displayName || 'Collector',
-        payload: {
-          eventType: 'discount',
-          recipientName: target.displayName || 'Collector',
-          discountCode: rule.code,
-          discountLabel: label,
-          discountDescription: rule.description,
-        },
-      }).catch(() => {});
-      sentCount += 1;
-    }
-    return sentCount;
-  };
-
-  const handleCreateDiscount = async (
-    payload: Omit<DiscountRule, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>
-  ) => {
-    if (!currentUser || !isAdmin) return;
-    const discId = `disc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-    try {
-      await setDoc(doc(db, 'discounts', discId), {
-        ...payload,
-        createdBy: currentUser.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      if (emailDesign.autoSendDiscount) {
-        await handleSendDiscountEmailsForRule(payload);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `discounts/${discId}`);
-    }
-  };
-
-  const handleToggleDiscount = async (discountId: string, active: boolean) => {
-    if (!currentUser || !isAdmin) return;
-    try {
-      await updateDoc(doc(db, 'discounts', discountId), {
-        active,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `discounts/${discountId}`);
-    }
-  };
-
-  const handleDeleteDiscount = async (discountId: string) => {
-    if (!currentUser || !isAdmin) return;
-    try {
-      await deleteDoc(doc(db, 'discounts', discountId));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `discounts/${discountId}`);
-    }
   };
 
   const handleSaveEmailDesign = async (
@@ -2260,6 +2309,22 @@ function MainApp() {
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/emailDesign');
+    }
+  };
+
+  const handleSaveWatermarkSettings = async (settings: WatermarkConfig) => {
+    if (!currentUser || !isAdmin) return;
+    const normalized = normalizeWatermarkSettings(settings);
+    try {
+      await setDoc(doc(db, 'settings', 'watermark'), {
+        ...normalized,
+        updatedBy: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      });
+      setWatermarkSettings(normalized);
+      writeCachedWatermarkSettings(normalized);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'settings/watermark');
     }
   };
 
@@ -2366,6 +2431,9 @@ function MainApp() {
           <button
             type="button"
             onClick={() => openProductPage(product)}
+            onContextMenu={(e) => {
+              if (watermarkSettings.enabled) e.preventDefault();
+            }}
             aria-label={`Inspect ${product.title}`}
             className="relative w-28 sm:w-52 md:w-64 shrink-0 bg-[#F4ECE9] overflow-hidden text-left"
           >
@@ -2373,21 +2441,13 @@ function MainApp() {
               src={displayImg}
               alt={product.title}
               fallbackLabel={product.title}
-              className="w-full h-full min-h-[124px] sm:min-h-[180px] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+              className="w-full h-full min-h-[124px] sm:min-h-[180px] object-cover transition-transform duration-500 group-hover:scale-[1.03] select-none"
             />
-            {product.compareAtPrice && product.compareAtPrice > product.price && (
-              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[#5E2347] text-white shadow-xs">
-                Save{' '}
-                {product.discountPercent ||
-                  Math.max(
-                    1,
-                    Math.round(
-                      ((product.compareAtPrice - product.price) / product.compareAtPrice) * 100
-                    )
-                  )}
-                %
-              </span>
-            )}
+            <WatermarkOverlay
+              settings={watermarkSettings}
+              studioName={contactSettings.studioName}
+              compact
+            />
           </button>
 
           <div className="p-3.5 sm:p-5 lg:p-6 flex-1 flex flex-col justify-between gap-3 min-w-0">
@@ -2438,11 +2498,6 @@ function MainApp() {
                 <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                   {formatCurrency(product.price)}
                 </span>
-                {product.compareAtPrice && product.compareAtPrice > product.price && (
-                  <span className="text-xs text-[#6E5863] line-through tabular-nums">
-                    {formatCurrency(product.compareAtPrice)}
-                  </span>
-                )}
                 <span className="text-[11px] text-[#6E5863]">
                   {product.stock > 0 ? `${product.stock} left` : 'Custom'}
                 </span>
@@ -2493,6 +2548,9 @@ function MainApp() {
         <button
           type="button"
           onClick={() => openProductPage(product)}
+          onContextMenu={(e) => {
+            if (watermarkSettings.enabled) e.preventDefault();
+          }}
           aria-label={`Inspect ${product.title}`}
           className="relative aspect-[4/3] w-full bg-[#F4ECE9] overflow-hidden text-left"
         >
@@ -2500,21 +2558,13 @@ function MainApp() {
             src={displayImg}
             alt={product.title}
             fallbackLabel={product.title}
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] select-none"
           />
-          {product.compareAtPrice && product.compareAtPrice > product.price && (
-            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[#5E2347] text-white shadow-xs">
-              Save{' '}
-              {product.discountPercent ||
-                Math.max(
-                  1,
-                  Math.round(
-                    ((product.compareAtPrice - product.price) / product.compareAtPrice) * 100
-                  )
-                )}
-              %
-            </span>
-          )}
+          <WatermarkOverlay
+            settings={watermarkSettings}
+            studioName={contactSettings.studioName}
+            compact
+          />
         </button>
 
         <div className="p-3 sm:p-5 flex-1 flex flex-col justify-between gap-2.5 sm:gap-3.5 min-w-0">
@@ -2558,11 +2608,6 @@ function MainApp() {
               <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                 {formatCurrency(product.price)}
               </span>
-              {product.compareAtPrice && product.compareAtPrice > product.price && (
-                <span className="text-[11px] text-[#6E5863] line-through tabular-nums">
-                  {formatCurrency(product.compareAtPrice)}
-                </span>
-              )}
               <span className="text-[11px] text-[#6E5863]">
                 {product.stock > 0 ? `${product.stock} left` : 'Custom'}
               </span>
@@ -2603,7 +2648,7 @@ function MainApp() {
             }}
             className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-[#23141D] hover:text-[#5E2347] transition-colors truncate min-w-0"
           >
-            Willowbrook Atelier
+            {contactSettings.studioName}
           </a>
 
           {/* Zone 2: Concise Desktop Links */}
@@ -2883,7 +2928,6 @@ function MainApp() {
             users={users}
             reviews={mergedReviews}
             carts={carts}
-            discounts={discounts}
             emailDesign={emailDesign}
             dispatchedEmails={dispatchedEmails}
             contactSettings={contactSettings}
@@ -2911,11 +2955,9 @@ function MainApp() {
             onUpdateReviewAdmin={handleUpdateReviewAdmin}
             onDeleteReviewAdmin={handleDeleteReviewAdmin}
             onApproveSearchedProducts={handleApproveSearchedProducts}
-            onCreateDiscount={handleCreateDiscount}
-            onToggleDiscount={handleToggleDiscount}
-            onDeleteDiscount={handleDeleteDiscount}
-            onResendDiscountEmails={handleSendDiscountEmailsForRule}
             onSaveEmailDesign={handleSaveEmailDesign}
+            watermarkSettings={watermarkSettings}
+            onSaveWatermarkSettings={handleSaveWatermarkSettings}
             getIdToken={handleGetIdToken}
             onExitAdmin={() => navigateTo('home')}
           />
@@ -2952,7 +2994,7 @@ function MainApp() {
         <main className="flex-1 min-w-0">
           <CartCheckoutPage
             items={cart}
-            activeDiscount={bestActiveDiscount}
+            activeDiscount={null}
             onBack={() => navigateTo('store')}
             onUpdateQty={updateCartQty}
             onRemoveItem={removeFromCart}
@@ -2970,6 +3012,7 @@ function MainApp() {
             currentUser={currentUser}
             userProfile={userProfile}
             orders={orders}
+            guestOrders={guestOrders}
             dispatchedEmails={dispatchedEmails}
             getIdToken={handleGetIdToken}
             onBack={() => navigateTo('home')}
@@ -2997,6 +3040,8 @@ function MainApp() {
             product={selectedProduct}
             relatedProducts={relatedProducts}
             reviews={publishedReviews}
+            studioName={contactSettings.studioName}
+            watermarkSettings={watermarkSettings}
             currentUser={currentUser}
             onGoToAuth={(m) => openAuthPage(m || 'login', 'product')}
             onSubmitReview={handleSubmitCustomerReview}
@@ -3054,7 +3099,7 @@ function MainApp() {
             >
               <div>
                 <p className="text-xs font-medium tracking-widest uppercase text-[#9E7334] mb-1.5">
-                  Willowbrook Nursery Store · {publicCatalogProducts.length} Editions
+                  {contactSettings.studioName} Store · {publicCatalogProducts.length} Editions
                 </p>
                 <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold text-[#23141D] balance-text">
                   All ready-to-adopt reborn dolls &amp; accessories
@@ -3104,7 +3149,7 @@ function MainApp() {
                   aria-label="Sort reborn dolls"
                   className="flex-1 min-w-[150px] sm:flex-none sm:w-auto px-3 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
                 >
-                  <option value="featured">Curated Featured</option>
+                  <option value="featured">Featured Editions</option>
                   <option value="price-asc">Price: Low to High</option>
                   <option value="price-desc">Price: High to Low</option>
                   <option value="size-desc">Size: Tallest First</option>
@@ -3173,6 +3218,7 @@ function MainApp() {
 
           <ReviewsSection
             mode="store"
+            studioName={contactSettings.studioName}
             reviews={publishedReviews}
             currentUser={currentUser}
             onGoToAuth={(m) => openAuthPage(m || 'login', 'store')}
@@ -3391,6 +3437,7 @@ function MainApp() {
           {/* 4. Live Store & Collector Star Reviews */}
           <ReviewsSection
             mode="store"
+            studioName={contactSettings.studioName}
             reviews={publishedReviews}
             currentUser={currentUser}
             onGoToAuth={(m) => openAuthPage(m || 'login', 'home')}
@@ -3514,7 +3561,7 @@ function MainApp() {
               </ul>
             </div>
 
-            {/* Column 3: Atelier Craftsmanship Note */}
+            {/* Column 3: Nursery Craftsmanship Note */}
             <div className="md:col-span-3 space-y-3 min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#23141D]">
                 Provenance &amp; Craft

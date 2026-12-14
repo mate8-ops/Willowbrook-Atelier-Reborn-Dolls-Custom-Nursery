@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Minus, Plus, ShoppingBag, Tag, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { User } from 'firebase/auth';
 import { CartItem, DiscountRule, Order } from '../types';
@@ -25,6 +25,7 @@ interface CartCheckoutPageProps {
   onGoToAuth: (mode?: 'login' | 'register') => void;
   onSubmitOrder: (details: {
     customerName: string;
+    customerEmail: string;
     customerPhone: string;
     shippingAddress: string;
   }) => Promise<Order>;
@@ -33,7 +34,7 @@ interface CartCheckoutPageProps {
 
 export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
   items,
-  activeDiscount = null,
+  activeDiscount: _activeDiscount = null,
   onBack,
   onUpdateQty,
   onRemoveItem,
@@ -46,29 +47,46 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
 }) => {
   const [checkoutMode, setCheckoutMode] = useState(false);
   const [customerName, setCustomerName] = useState(currentUser?.displayName || '');
+  const [customerEmail, setCustomerEmail] = useState(currentUser?.email || '');
   const [customerPhone, setCustomerPhone] = useState(defaultPhone);
   const [shippingAddress, setShippingAddress] = useState(defaultAddress);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
+  useEffect(() => {
+    if (currentUser?.displayName && !customerName) {
+      setCustomerName(currentUser.displayName);
+    }
+    if (currentUser?.email && !customerEmail) {
+      setCustomerEmail(currentUser.email);
+    }
+  }, [currentUser, customerName, customerEmail]);
+
+  useEffect(() => {
+    if (defaultAddress && !shippingAddress) {
+      setShippingAddress(defaultAddress);
+    }
+    if (defaultPhone && !customerPhone) {
+      setCustomerPhone(defaultPhone);
+    }
+  }, [defaultAddress, defaultPhone, shippingAddress, customerPhone]);
+
   const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const discountAmount = activeDiscount ? Math.min(subtotal, activeDiscount.amount) : 0;
-  const discountedSubtotal = Math.max(0, subtotal - discountAmount);
   const shippingCost = subtotal >= 500 || subtotal === 0 ? 0 : 28;
-  const total = discountedSubtotal + shippingCost;
+  const total = subtotal + shippingCost;
 
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!currentUser || !currentUser.emailVerified) {
-      onGoToAuth('login');
-      return;
-    }
-
+    const cleanEmail = customerEmail.trim();
     if (!customerName.trim() || shippingAddress.trim().length < 5) {
       setErrorMsg('Please provide your full name and complete worldwide shipping address.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 160) {
+      setErrorMsg('Please enter a valid email address for your order confirmation receipt.');
       return;
     }
 
@@ -76,6 +94,7 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
     try {
       const order = await onSubmitOrder({
         customerName: customerName.trim(),
+        customerEmail: cleanEmail,
         customerPhone: customerPhone.trim(),
         shippingAddress: shippingAddress.trim(),
       });
@@ -141,24 +160,23 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
               </div>
             </div>
             <p className="text-sm text-[#4A3842] leading-relaxed">
-              Thank you, {confirmedOrder.customerName}. Your reborn doll order has been saved to
-              your collector account and sent to our nursery team.
+              {currentUser
+                ? `Thank you, ${confirmedOrder.customerName}. Your reborn doll order has been saved to your collector account and sent to our nursery team.`
+                : `Thank you, ${confirmedOrder.customerName}. Your guest order has been received by our nursery team—no account was required, and a copy is saved on this browser.`}
             </p>
             <div className="border-t border-[#E6D9D5] pt-4 text-xs space-y-2 text-[#6E5863]">
+              <div className="flex justify-between gap-4">
+                <span>Order Email</span>
+                <span className="text-[#23141D] font-medium text-right break-words">
+                  {confirmedOrder.customerEmail}
+                </span>
+              </div>
               <div className="flex justify-between gap-4">
                 <span>Shipping To</span>
                 <span className="text-[#23141D] font-medium text-right break-words">
                   {confirmedOrder.shippingAddress}
                 </span>
               </div>
-              {(confirmedOrder.discountApplied ?? 0) > 0 && (
-                <div className="flex justify-between gap-4 text-[#5E2347]">
-                  <span>Discount Applied ({confirmedOrder.discountCode || 'PRIVILEGE'})</span>
-                  <span className="font-medium tabular-nums">
-                    -{formatCurrency(confirmedOrder.discountApplied || 0)}
-                  </span>
-                </div>
-              )}
               <div className="flex justify-between gap-4">
                 <span>Total Paid</span>
                 <span className="text-[#5E2347] font-semibold tabular-nums">
@@ -188,7 +206,8 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
             <ShoppingBag className="w-9 h-9 text-[#B88B4A] mx-auto" />
             <p className="font-display text-2xl text-[#23141D]">Your adoption bag is empty</p>
             <p className="text-sm text-[#6E5863] max-w-md mx-auto">
-              Browse our curated sculpted babies and toddlers or commission a bespoke reborn doll.
+              Browse our hand-painted sculpted babies, full-body silicone newborns, toddlers, and
+              nursery accessories, or commission a bespoke reborn doll.
             </p>
             <button
               type="button"
@@ -207,31 +226,18 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
                   onSubmit={handleCheckoutSubmit}
                   className="bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-7 space-y-4 shadow-xs"
                 >
-                  {(!currentUser || !currentUser.emailVerified) && (
-                    <div className="bg-[#FAF3F5] border border-[#E6D9D5] rounded-xl p-4 space-y-2.5">
+                  {!currentUser && (
+                    <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs text-[#4A3842]">
-                        {!currentUser
-                          ? 'Sign in or create an account with your email to attach your Certificate of Authenticity & order tracking.'
-                          : 'Please verify your email address to submit your adoption order.'}
+                        <strong>Express Guest Checkout</strong> — No sign-up or sign-in required.
                       </p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onGoToAuth('login')}
-                          className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
-                        >
-                          {!currentUser ? 'Sign In' : 'Verify Email'}
-                        </button>
-                        {!currentUser && (
-                          <button
-                            type="button"
-                            onClick={() => onGoToAuth('register')}
-                            className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-[#E6D9D5] bg-white text-[#23141D] hover:bg-[#F4ECE9]"
-                          >
-                            Create Account
-                          </button>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onGoToAuth('login')}
+                        className="text-xs font-medium text-[#5E2347] hover:underline shrink-0"
+                      >
+                        Sign in (optional)
+                      </button>
                     </div>
                   )}
 
@@ -245,6 +251,21 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="Clara Bennett"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#23141D] mb-1.5">
+                      Email Address (Order Receipt &amp; Tracking)
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      maxLength={160}
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      placeholder="clara@example.com"
                       className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
                     />
                   </div>
@@ -345,33 +366,11 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
 
             <div className="lg:col-span-5 bg-white border border-[#E6D9D5] rounded-2xl p-6 space-y-4 shadow-xs lg:sticky lg:top-24">
               <h2 className="font-display text-2xl font-semibold text-[#23141D]">Order Summary</h2>
-              {activeDiscount && discountAmount > 0 && (
-                <div className="bg-[#FAF3F5] border border-[#B88B4A]/45 rounded-xl p-3 flex items-start gap-2.5 text-xs">
-                  <Tag className="w-4 h-4 text-[#9E7334] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="font-semibold text-[#5E2347]">
-                      {activeDiscount.rule.title} ({activeDiscount.label})
-                    </p>
-                    <p className="text-[#4A3842] mt-0.5">
-                      Automatically applied via code{' '}
-                      <span className="font-mono font-semibold text-[#23141D]">
-                        {activeDiscount.rule.code}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-              )}
               <div className="space-y-2 text-xs sm:text-sm">
                 <div className="flex justify-between text-[#6E5863]">
                   <span>Subtotal</span>
                   <span className="tabular-nums text-[#23141D]">{formatCurrency(subtotal)}</span>
                 </div>
-                {discountAmount > 0 && activeDiscount && (
-                  <div className="flex justify-between text-[#5E2347] font-medium">
-                    <span>Privilege ({activeDiscount.rule.code})</span>
-                    <span className="tabular-nums">-{formatCurrency(discountAmount)}</span>
-                  </div>
-                )}
                 <div className="flex justify-between text-[#6E5863]">
                   <span>Insured Nursery Courier</span>
                   <span className="tabular-nums text-[#23141D]">

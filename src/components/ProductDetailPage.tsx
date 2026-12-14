@@ -16,11 +16,18 @@ import { Product, Review, ReviewTargetType } from '../types';
 import { formatCurrency } from '../utils/imageHelpers';
 import { ResilientImage } from './ResilientImage';
 import { ReviewsSection, StarRatingRow } from './ReviewsSection';
+import {
+  DEFAULT_WATERMARK_SETTINGS,
+  WatermarkConfig,
+  WatermarkOverlay,
+} from './WatermarkOverlay';
 
 interface ProductDetailPageProps {
   product: Product;
   relatedProducts: Product[];
   reviews: Review[];
+  studioName?: string;
+  watermarkSettings?: WatermarkConfig;
   currentUser: User | null;
   onGoToAuth: (mode?: 'login' | 'register') => void;
   onSubmitReview: (payload: {
@@ -46,6 +53,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   product,
   relatedProducts,
   reviews,
+  studioName,
+  watermarkSettings = DEFAULT_WATERMARK_SETTINGS,
   currentUser,
   onGoToAuth,
   onSubmitReview,
@@ -59,6 +68,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [coaPreviewOpen, setCoaPreviewOpen] = useState(false);
 
   const productReviews = reviews.filter(
     (r) => r.targetType === 'product' && r.productId === product.id
@@ -73,6 +83,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     setQuantity(1);
     setAddedFeedback(false);
     setLightboxOpen(false);
+    setCoaPreviewOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product.id]);
 
@@ -124,19 +135,26 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           {/* Left 7 Columns: Gallery Showcase */}
           <div className="lg:col-span-7 space-y-4 min-w-0">
-            <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-white border border-[#E6D9D5] shadow-sm group">
+            <div
+              onContextMenu={(e) => {
+                if (watermarkSettings.enabled) e.preventDefault();
+              }}
+              className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-white border border-[#E6D9D5] shadow-sm group"
+            >
               <ResilientImage
                 src={currentImg}
                 alt={`${product.title} — studio view ${activeIndex + 1}`}
                 fallbackLabel={product.title}
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02] select-none"
               />
+
+              <WatermarkOverlay settings={watermarkSettings} studioName={studioName} />
 
               <button
                 type="button"
                 onClick={() => setLightboxOpen(true)}
                 aria-label="Inspect full-screen photo"
-                className="absolute top-4 right-4 w-10 h-10 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
+                className="absolute top-4 right-4 z-20 w-10 h-10 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
@@ -149,7 +167,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     onClick={() =>
                       setActiveIndex((prev) => (prev === 0 ? images.length - 1 : prev - 1))
                     }
-                    className="absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
+                    className="absolute left-4 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
@@ -159,7 +177,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     onClick={() =>
                       setActiveIndex((prev) => (prev === images.length - 1 ? 0 : prev + 1))
                     }
-                    className="absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-lg bg-white/90 border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-white transition-colors shadow-xs"
                   >
                     <ChevronRight className="w-5 h-5" />
                   </button>
@@ -198,6 +216,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <p className="text-sm font-medium text-[#23141D] mt-1">
                   Signed Certificate of Authenticity
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setCoaPreviewOpen(true)}
+                  className="mt-1.5 text-[11px] font-medium text-[#5E2347] hover:underline underline-offset-2"
+                >
+                  Preview Sample Certificate
+                </button>
               </div>
               <div className="bg-white border border-[#E6D9D5] rounded-xl p-4">
                 <p className="text-xs font-medium text-[#B88B4A]">Safety &amp; Craft</p>
@@ -256,25 +281,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <span className="text-3xl font-semibold text-[#5E2347] tabular-nums">
                   {formatCurrency(product.price)}
                 </span>
-                {product.compareAtPrice && product.compareAtPrice > product.price && (
-                  <>
-                    <span className="text-base text-[#6E5863] line-through tabular-nums">
-                      {formatCurrency(product.compareAtPrice)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#5E2347] text-white">
-                      Save{' '}
-                      {product.discountPercent ||
-                        Math.max(
-                          1,
-                          Math.round(
-                            ((product.compareAtPrice - product.price) / product.compareAtPrice) *
-                              100
-                          )
-                        )}
-                      %
-                    </span>
-                  </>
-                )}
               </div>
               <span className="text-xs font-medium text-[#5E2347]">
                 {product.stock > 0 ? `${product.stock} Ready to Adopt` : 'Waitlist / Custom Order'}
@@ -401,6 +407,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         <ReviewsSection
           mode="product"
           product={product}
+          studioName={studioName}
           reviews={reviews}
           currentUser={currentUser}
           onGoToAuth={onGoToAuth}
@@ -436,11 +443,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   onClick={() => onSelectProduct(item)}
                   className="card-shine group text-left bg-white border border-[#E6D9D5] rounded-xl overflow-hidden flex flex-col min-w-0"
                 >
-                  <div className="aspect-[4/3] w-full bg-[#F4ECE9] overflow-hidden">
+                  <div
+                    onContextMenu={(e) => {
+                      if (watermarkSettings.enabled) e.preventDefault();
+                    }}
+                    className="relative aspect-[4/3] w-full bg-[#F4ECE9] overflow-hidden"
+                  >
                     <ResilientImage
                       src={item.images[0]}
                       alt={item.title}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] select-none"
+                    />
+                    <WatermarkOverlay
+                      settings={watermarkSettings}
+                      studioName={studioName}
+                      compact
                     />
                   </div>
                   <div className="p-3 sm:p-4 space-y-1">
@@ -481,11 +498,61 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             className="max-w-4xl max-h-[88vh] w-full flex items-center justify-center"
             onClick={(e) => e.stopPropagation()}
           >
-            <ResilientImage
-              src={currentImg}
-              alt={product.title}
-              className="max-h-[85vh] w-auto rounded-xl object-contain"
-            />
+            <div
+              onContextMenu={(e) => {
+                if (watermarkSettings.enabled) e.preventDefault();
+              }}
+              className="relative inline-block overflow-hidden rounded-xl"
+            >
+              <ResilientImage
+                src={currentImg}
+                alt={product.title}
+                className="max-h-[85vh] w-auto block object-contain select-none"
+              />
+              <WatermarkOverlay settings={watermarkSettings} studioName={studioName} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Numbered Certificate of Authenticity Preview Modal */}
+      {coaPreviewOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCoaPreviewOpen(false)}
+        >
+          <div
+            className="max-w-3xl w-full bg-[#FAF7F5] border border-[#E6D9D5] rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-white border-b border-[#E6D9D5] flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A]">
+                  Numbered Edition Provenance
+                </p>
+                <h3 className="font-display text-lg font-semibold text-[#23141D]">
+                  Certificate of Authenticity
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCoaPreviewOpen(false)}
+                aria-label="Close certificate preview"
+                className="w-9 h-9 rounded-lg border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-[#F4ECE9]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 flex items-center justify-center bg-[#F4ECE9]">
+              <img
+                src="/src/assets/images/nursery_coa_certificate_v2_1797292206448.jpg"
+                alt="Numbered Willowbrook Nursery Certificate of Authenticity sample"
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[72vh] object-contain rounded-xl shadow-md border border-[#E6D9D5]"
+              />
+            </div>
           </div>
         </div>
       )}

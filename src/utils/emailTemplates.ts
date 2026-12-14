@@ -1,9 +1,9 @@
 import { EmailDesignSettings, EmailEventType } from '../types';
 
 export const DEFAULT_EMAIL_DESIGN: Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'> = {
-  brandTagline: 'Heirloom Reborn Nursery & Collector Atelier',
+  brandTagline: 'Heirloom Reborn Baby & Toddler Doll Nursery',
   greetingPrefix: 'Warm nursery greetings,',
-  signatureLine: 'With tender studio care, The Willowbrook Atelier Team',
+  signatureLine: 'With tender studio care, The Willowbrook Nursery Team',
   footerNotice:
     'Insured Worldwide Courier · Signed Certificate of Authenticity Included With Every Reborn Doll',
   autoSendCartAdd: true,
@@ -47,8 +47,9 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
   previewText: string;
   htmlBody: string;
 } {
-  const studioName = escapeHtml(payload.studioName || 'Willowbrook Atelier');
-  const contactEmail = escapeHtml(payload.contactEmail || 'concierge@willowbrookatelier.com');
+  const rawStudioName = (payload.studioName || 'Willowbrook Nursery').trim() || 'Willowbrook Nursery';
+  const studioName = escapeHtml(rawStudioName);
+  const contactEmail = escapeHtml(payload.contactEmail || 'concierge@willowbrooknursery.com');
   const recipientName = escapeHtml(payload.recipientName || 'Collector');
 
   const design = {
@@ -56,15 +57,20 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     ...(payload.design || {}),
   };
 
+  const resolvedSignature =
+    design.signatureLine === DEFAULT_EMAIL_DESIGN.signatureLine
+      ? `With tender studio care, The ${rawStudioName} Team`
+      : design.signatureLine;
+
   const tagline = escapeHtml(design.brandTagline);
   const greeting = escapeHtml(design.greetingPrefix);
-  const signature = escapeHtml(design.signatureLine);
+  const signature = escapeHtml(resolvedSignature);
   const footerNotice = escapeHtml(design.footerNotice);
 
   let badgeLabel = 'Studio Notice';
-  let headline = 'A note from Willowbrook Atelier';
-  let subject = `${payload.studioName || 'Willowbrook Atelier'} — Studio Update`;
-  let previewText = 'A tailored update from Willowbrook Atelier.';
+  let headline = `A note from ${studioName}`;
+  let subject = `${rawStudioName} — Studio Update`;
+  let previewText = `A tailored update from ${rawStudioName}.`;
   let bodyParagraphs: string[] = [];
   let highlightRows: Array<{ label: string; value: string }> = [];
   let promoBoxHtml = '';
@@ -75,7 +81,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     const sub = escapeHtml(payload.itemSubtitle || 'Ready to adopt in our nursery');
     badgeLabel = 'Adoption Bag Saved';
     headline = `You saved ${item} to your Adoption Bag`;
-    subject = `${item} is waiting in your Willowbrook Adoption Bag`;
+    subject = `${item} is waiting in your ${rawStudioName} Adoption Bag`;
     previewText = `${item} was added to your Adoption Bag (${price}).`;
     bodyParagraphs = [
       `Thank you for browsing our nursery studio. We have placed <strong>${item}</strong> cleanly into your Adoption Bag so you can review weight, hair finishing, and wardrobe pairings at your own pace.`,
@@ -91,7 +97,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     const total = escapeHtml(payload.totalAmount || '');
     badgeLabel = 'Bespoke Commission Received';
     headline = `Custom Commission ${orderNo} Confirmed`;
-    subject = `Your Custom Reborn Commission ${orderNo} — Willowbrook Atelier`;
+    subject = `Your Custom Reborn Commission ${orderNo} — ${rawStudioName}`;
     previewText = `Our artists have received your custom reborn commission ${orderNo}.`;
     bodyParagraphs = [
       `How wonderful—our sculpting bench has received your custom reborn build request (<strong>${orderNo}</strong>). Our lead artists will review your complexion, hair rooting, eye glass, and weighted poise selections before layering translucent pigments.`,
@@ -111,7 +117,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     const addr = escapeHtml(payload.shippingAddress || 'Worldwide Courier');
     badgeLabel = 'Adoption Confirmed';
     headline = `Welcome Home — Order ${orderNo} Confirmed`;
-    subject = `Adoption Confirmed (${orderNo}) — Welcome From ${payload.studioName || 'Willowbrook Atelier'}`;
+    subject = `Adoption Confirmed (${orderNo}) — Welcome From ${rawStudioName}`;
     previewText = `Thank you for your adoption! Order ${orderNo} is now in studio preparation.`;
     bodyParagraphs = [
       `Warmest congratulations on your adoption (<strong>${orderNo}</strong>)! Our nursery caretakers are carefully preparing your doll’s linen homecoming wrap, signed Certificate of Authenticity, and cushioned courier crate.`,
@@ -135,7 +141,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     subject = `Your Doll Clothing & Accessories Order (${orderNo}) is Confirmed`;
     previewText = `Thank you for selecting handcrafted doll clothing & nursery essentials (${orderNo}).`;
     bodyParagraphs = [
-      `Thank you for selecting handcrafted <strong>Clothing &amp; Accessories</strong> (<strong>${orderNo}</strong>) from our nursery wardrobe atelier. Your cotton knits, booties, socks, and care pieces are being tissue-wrapped for safe courier delivery.`,
+      `Thank you for selecting handcrafted <strong>Clothing &amp; Accessories</strong> (<strong>${orderNo}</strong>) from our nursery wardrobe studio. Your cotton knits, booties, socks, and care pieces are being tissue-wrapped for safe courier delivery.`,
     ];
     highlightRows = [
       { label: 'Wardrobe Order', value: orderNo },
@@ -148,7 +154,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     ];
   } else {
     // discount
-    const code = escapeHtml(payload.discountCode || 'ATELIERVIP');
+    const code = escapeHtml(payload.discountCode || 'NURSERYVIP');
     const label = escapeHtml(payload.discountLabel || 'Special Collector Savings');
     const desc = escapeHtml(
       payload.discountDescription ||
@@ -156,7 +162,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     );
     badgeLabel = 'Collector Privilege & Savings';
     headline = `You Received ${label}`;
-    subject = `${label} (${code}) — From ${payload.studioName || 'Willowbrook Atelier'}`;
+    subject = `${label} (${code}) — From ${rawStudioName}`;
     previewText = `${label} is now active automatically on your account with code ${code}.`;
     bodyParagraphs = [
       desc,
@@ -208,7 +214,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E6D9D5;border-radius:18px;overflow:hidden;">
-          <!-- Branded Plum & Gold Atelier Banner -->
+          <!-- Branded Plum & Gold Nursery Banner -->
           <tr>
             <td style="background-color:#5E2347;padding:28px 28px 24px 28px;text-align:center;border-bottom:3px solid #B88B4A;">
               <p style="margin:0 0 6px 0;font-size:10px;letter-spacing:3px;text-transform:uppercase;color:#E7C896;font-weight:600;">${tagline}</p>

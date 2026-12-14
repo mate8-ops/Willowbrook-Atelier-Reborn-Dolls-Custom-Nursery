@@ -94,7 +94,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer order for ready-to-adopt dolls, accessories, or custom reborn commissions.",
+      "description": "Customer or guest order for ready-to-adopt dolls, accessories, or custom reborn commissions.",
       "type": "object",
       "properties": {
         "orderNumber": { "type": "string", "maxLength": 32 },
@@ -184,6 +184,44 @@
         "autoSendAccessories", "autoSendDiscount", "updatedBy", "updatedAt"
       ]
     },
+    "WatermarkSettings": {
+      "title": "WatermarkSettings",
+      "description": "Storefront image watermark toggle and visual appearance settings controlled by admins.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "text": { "type": "string", "maxLength": 60 },
+        "subtext": { "type": "string", "maxLength": 60 },
+        "style": {
+          "type": "string",
+          "enum": ["diagonal-tiled", "center-stamp", "corner-badge", "bottom-ribbon", "crosshatch-seal"],
+          "maxLength": 30
+        },
+        "position": {
+          "type": "string",
+          "enum": ["center", "bottom-right", "bottom-left", "top-right", "top-left"],
+          "maxLength": 20
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["light", "dark", "plum", "gold"],
+          "maxLength": 20
+        },
+        "size": {
+          "type": "string",
+          "enum": ["sm", "md", "lg"],
+          "maxLength": 10
+        },
+        "opacity": { "type": "number" },
+        "rotation": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "enabled", "text", "subtext", "style", "position", "tone", "size",
+        "opacity", "rotation", "updatedBy", "updatedAt"
+      ]
+    },
     "Review": {
       "title": "Review",
       "description": "Verified customer or admin-published product and store review with country.",
@@ -226,6 +264,7 @@
         "country": { "type": "string", "maxLength": 80 },
         "coaNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
         "image": { "type": "string", "maxLength": 250000 },
+        "sampleImages": { "type": "array" },
         "adoptedAtIso": { "type": "string", "maxLength": 64 },
         "adoptedAtLabel": { "type": "string", "minLength": 4, "maxLength": 80 },
         "storyNote": { "type": "string", "maxLength": 400 },
@@ -321,11 +360,11 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders and custom reborn commissions."
+      "description": "Customer and guest orders and custom reborn commissions; owner/admin readable only."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AuthSettings" },
-      "description": "Storefront configuration documents ('auth', 'contact', 'emailDesign'); admin-only writes."
+      "description": "Storefront configuration documents ('auth', 'contact', 'emailDesign', 'watermark'); admin-only writes."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },

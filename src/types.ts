@@ -21,8 +21,6 @@ export interface Product {
   sculptor: string;
   category: ProductCategory;
   price: number;
-  compareAtPrice?: number;
-  discountPercent?: number;
   sizeInches: number;
   weightLbs: number;
   material: string;
@@ -211,6 +209,7 @@ export interface AdoptionRecord {
   country: string;
   coaNumber: string;
   image: string;
+  sampleImages?: string[];
   adoptedAtIso: string;
   adoptedAtLabel: string;
   storyNote: string;
@@ -290,3 +289,36 @@ export interface IntegrationSettings {
   outboundWebhookUrl: string;
   lastTriggeredAt?: string;
 }
+
+export type WatermarkStyle =
+  | 'diagonal-tiled'
+  | 'center-stamp'
+  | 'corner-badge'
+  | 'bottom-ribbon'
+  | 'crosshatch-seal';
+
+export type WatermarkPosition =
+  | 'center'
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'top-right'
+  | 'top-left';
+
+export type WatermarkTone = 'light' | 'dark' | 'plum' | 'gold';
+
+export type WatermarkSize = 'sm' | 'md' | 'lg';
+
+export interface WatermarkSettings {
+  enabled: boolean;
+  text: string;
+  subtext: string;
+  style: WatermarkStyle;
+  position: WatermarkPosition;
+  tone: WatermarkTone;
+  size: WatermarkSize;
+  opacity: number;
+  rotation: number;
+  updatedBy?: string;
+  updatedAt?: Timestamp;
+}
+

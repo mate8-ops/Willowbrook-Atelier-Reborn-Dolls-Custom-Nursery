@@ -66,8 +66,8 @@ interface InfoDocument {
 const EASE_CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export const DEFAULT_CONTACT_SETTINGS: ContactSettings = {
-  studioName: 'Willowbrook Atelier',
-  email: 'concierge@willowbrookatelier.com',
+  studioName: 'Willowbrook Nursery',
+  email: 'concierge@willowbrooknursery.com',
   phone: '+1 (503) 555-0194',
   address: '742 Hawthorne Terrace, Suite 2B, Portland, OR 97214, United States',
   hours: 'Monday – Saturday · 9:00 AM – 6:00 PM PST',
@@ -77,95 +77,93 @@ export const DEFAULT_CONTACT_SETTINGS: ContactSettings = {
     'Private video previews of ready-to-adopt dolls and bespoke mohair swatches available on request.',
 };
 
-const NEW_NURSERY_CARDS: Record<
-  'about' | 'craftsmanship' | 'care-guide' | 'sizing-guide' | 'faq',
-  NewGuideHighlight
-> = {
-  about: {
-    target: 'about',
-    label: 'About Willowbrook Atelier',
-    description:
-      'Meet our lead reborn artists, licensed sculptor partnerships, and therapeutic nursery mission.',
-  },
-  craftsmanship: {
-    target: 'craftsmanship',
-    label: 'Painting, Rooting & Weighting',
-    description:
-      'Discover how Genesis Heat Set layers, capillaries, Lauscha glass eyes, and glass beads create lifelike poise.',
-  },
-  'care-guide': {
-    target: 'care-guide',
-    label: 'Doll Care & Silicone Guide',
-    description:
-      'Step-by-step instructions for brushing angora mohair, caring for matte vinyl, and dusting platinum silicone.',
-  },
-  'sizing-guide': {
-    target: 'sizing-guide',
-    label: 'Sizing & Clothing Fit Chart',
-    description:
-      'Exact clothing, shoe, and pacifier measurements from 14" newborns up to 28"+ toddler dolls.',
-  },
-  faq: {
-    target: 'faq',
-    label: 'Collector FAQ & Adoption Guide',
-    description:
-      'Answers on customs duties, vinyl vs silicone feel, turnaround times, and gift unboxing.',
-  },
-};
+function getNewNurseryCards(
+  studioName: string
+): Record<'about' | 'craftsmanship' | 'care-guide' | 'sizing-guide' | 'faq', NewGuideHighlight> {
+  return {
+    about: {
+      target: 'about',
+      label: `About ${studioName}`,
+      description:
+        'Meet our lead reborn artists, licensed sculptor partnerships, and therapeutic nursery mission.',
+    },
+    craftsmanship: {
+      target: 'craftsmanship',
+      label: 'Painting, Rooting & Weighting',
+      description:
+        'Discover how Genesis Heat Set layers, capillaries, Lauscha glass eyes, and glass beads create lifelike poise.',
+    },
+    'care-guide': {
+      target: 'care-guide',
+      label: 'Doll Care & Silicone Guide',
+      description:
+        'Step-by-step instructions for brushing angora mohair, caring for matte vinyl, and dusting platinum silicone.',
+    },
+    'sizing-guide': {
+      target: 'sizing-guide',
+      label: 'Sizing & Clothing Fit Chart',
+      description:
+        'Exact clothing, shoe, and pacifier measurements from 14" newborns up to 28"+ toddler dolls.',
+    },
+    faq: {
+      target: 'faq',
+      label: 'Collector FAQ & Adoption Guide',
+      description:
+        'Answers on customs duties, vinyl vs silicone feel, turnaround times, and gift unboxing.',
+    },
+  };
+}
 
-const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
-  privacy: {
-    id: 'privacy',
-    kicker: 'Legal & Collector Data Care',
-    title: 'Privacy Policy',
-    subtitle:
-      'Comprehensive privacy standards governing Willowbrook Atelier collector accounts, worldwide delivery records, bespoke reborn commissions, and verified product/store reviews.',
-    effectiveDate: 'Updated December 2026',
-    sections: [
-      {
-        heading: '1. Scope & Personal Information We Collect',
-        paragraphs: [
-          'Willowbrook Atelier ("we", "our nursery", "the studio") operates an artisanal reborn baby and toddler doll boutique, custom doll commission desk, and collector review portal. Protecting the confidentiality of collectors, gift purchasers, and memory-care families worldwide is central to how our storefront is engineered.',
-          'We strictly limit collected information to what is necessary to authenticate verified accounts, craft custom commissions to your chosen nursery specifications, ship insured parcels internationally, and display authentic collector reviews.',
-        ],
-        bullets: [
-          'Account & verification records: Display name, verified email address, encrypted password credentials, and role designation managed through Firebase Authentication.',
-          'Worldwide delivery details: Recipient full name, optional delivery telephone number, and street/city/country shipping address.',
-          'Custom reborn order specifications: Selected base sculpt kit, target inches and weighted pounds, doe-suede vinyl or solid platinum silicone choice, mottled skin tone, hair color and micro-rooting method, Lauscha glass eye selection, birth certificate name, and artist painting notes.',
-          'Product & store reviews: Your chosen display name, 1–5 star ratings, review focus topic, headline, and review commentary published publicly on the website when submitted by you.',
-        ],
-      },
-      {
-        heading: '2. Zero-API Location Autocomplete Privacy',
-        paragraphs: [
-          'Unlike e-commerce platforms that stream every keystroke from address fields to third-party mapping or advertising brokers, Willowbrook Atelier runs an offline, zero-API global locality suggestion dataset covering countries and cities worldwide directly inside your browser session.',
-          'Only the final home or shipping address you explicitly save inside your Collector Profile or confirm during Checkout or Custom Commission submission is written to protected database records.',
-        ],
-      },
-      {
-        heading: '3. Strict Data Access Isolation & Email Verification',
-        paragraphs: [
-          'Before any profile update, adoption order, custom commission, or review submission is permitted, our system enforces verified email ownership. Your personal street address, phone number, and private order receipts are accessible strictly to your own authenticated account and authorized Willowbrook Atelier administrators preparing shipments and signed Certificates of Authenticity.',
-          'We never sell, broker, lease, or disclose collector email lists, residential addresses, or private family gift notes to marketing networks.',
-        ],
-      },
-      {
-        heading: '4. Certificate of Authenticity & Commission Archiving',
-        paragraphs: [
-          'Each Limited Run and Artist Edition reborn doll ships with an individually numbered Certificate of Authenticity (COA). We retain minimal provenance logs linking the edition number, sculpt kit name, sculptor credit, and adoption date so collectors can confirm originality years later if an heirloom doll changes hands.',
-        ],
-      },
-      {
-        heading: '5. Your Rights: Inspection, Correction & Deletion',
-        paragraphs: [
-          'At any time, you may sign in and open Order Tracking & Profile to review or update your recipient name, telephone number, and saved global delivery address. If you wish to export your order history or request permanent deletion of your profile, write to our concierge email shown on Contact Us and we will complete verified erasure within 14 business days, retaining only records required by tax and international customs law.',
-        ],
-      },
-    ],
+function getInfoDocuments(
+  studioName: string,
+  contactEmail: string
+): Record<Exclude<InfoPageId, 'contact'>, InfoDocument> {
+  const nurseryCards = getNewNurseryCards(studioName);
+  return {
+    privacy: {
+      id: 'privacy',
+      kicker: 'Legal & Collector Data Care',
+      title: 'Privacy Policy',
+      subtitle: `Comprehensive privacy standards governing ${studioName} collector accounts, worldwide delivery records, bespoke reborn commissions, and verified product/store reviews.`,
+      effectiveDate: 'Updated December 2026',
+      sections: [
+        {
+          heading: '1. Scope & Personal Information We Collect',
+          paragraphs: [
+            `${studioName} ("we", "our nursery", "the studio") operates a handcrafted reborn baby and toddler doll boutique, custom doll commission studio, and collector review page. Protecting the confidentiality of collectors, gift purchasers, and memory-care families worldwide is central to our nursery.`,
+            'We strictly limit collected information to what is necessary to sign in verified accounts, craft custom reborn doll commissions to your chosen nursery specifications, ship insured parcels internationally, and display authentic collector reviews.',
+          ],
+          bullets: [
+            'Account & verification records: Display name, verified email address, and encrypted password credentials for secure collector sign-in.',
+            'Worldwide delivery details: Recipient full name, optional delivery telephone number, and street/city/country shipping address for delivering ready-to-adopt dolls, custom commissions, and wardrobe accessories.',
+            'Custom reborn order specifications: Selected base sculpt kit, target inches and weighted pounds, doe-suede vinyl or solid platinum silicone choice, mottled skin tone, hair color and micro-rooting method, Lauscha glass eye selection, birth certificate name, and artist painting notes.',
+            'Product & store reviews: Your chosen display name, 1–5 star ratings, review focus topic, headline, and review commentary published publicly on the website when submitted by you.',
+          ],
+        },
+        {
+          heading: '2. Strict Data Access Isolation & Email Verification',
+          paragraphs: [
+            `Before any profile update, doll adoption order, custom commission, or review submission is permitted, our nursery requires verified email ownership. Your personal street address, phone number, and private order receipts are accessible strictly to your own signed-in account and authorized ${studioName} staff preparing shipments and signed Certificates of Authenticity.`,
+            'We never sell, broker, lease, or disclose collector email lists, residential addresses, or private family gift notes to marketing networks.',
+          ],
+        },
+        {
+          heading: '3. Certificate of Authenticity & Commission Archiving',
+          paragraphs: [
+            'Each Limited Run and Artist Edition reborn doll ships with an individually numbered Certificate of Authenticity (COA). We retain minimal provenance logs linking the edition number, sculpt kit name, sculptor credit, and adoption date so collectors can confirm originality years later if an heirloom doll changes hands.',
+          ],
+        },
+        {
+          heading: '4. Your Rights: Inspection, Correction & Deletion',
+          paragraphs: [
+            'At any time, you may sign in and open Order Tracking & Profile to review or update your recipient name, telephone number, and saved global delivery address. If you wish to export your order history or request permanent deletion of your profile, write to our concierge email shown on Contact Us and we will complete verified erasure within 14 business days, retaining only records required by tax and international customs law.',
+          ],
+        },
+      ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS.about,
-      NEW_NURSERY_CARDS['care-guide'],
-      NEW_NURSERY_CARDS.faq,
+      nurseryCards.about,
+      nurseryCards['care-guide'],
+      nurseryCards.faq,
     ],
   },
 
@@ -173,14 +171,13 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
     id: 'terms',
     kicker: 'Legal & Collector Agreement',
     title: 'Terms & Conditions',
-    subtitle:
-      'Governing terms for adopting ready-to-ship reborn dolls, reserving bespoke nursery commissions, magnetic safety, sculptor copyrights, and collector rights at Willowbrook Atelier.',
+    subtitle: `Governing terms for adopting ready-to-ship reborn dolls, reserving bespoke nursery commissions, magnetic safety, sculptor copyrights, and collector rights at ${studioName}.`,
     effectiveDate: 'Updated December 2026',
     sections: [
       {
         heading: '1. Handcrafted Artistic Character of Every Doll',
         paragraphs: [
-          'Every reborn baby and toddler doll crafted or curated at Willowbrook Atelier is individually painted by hand in multi-layer translucent pigments, weighted with fine crushed glass beads and poly-fill, and finished with hand-rooted or hand-painted hair.',
+          `Every reborn baby and toddler doll hand-painted and finished at ${studioName} is individually shaded in multi-layer translucent pigments, weighted with fine crushed glass beads and poly-fill, and finished with hand-rooted or hand-painted hair.`,
           'Unlike mass-produced factory toys, no two handmade reborn dolls are chemically or visually identical. Subtle variations in micro-freckles, tiny capillaries, hair parting swirl, and facial shading are inherent signatures of authentic human studio artistry.',
         ],
       },
@@ -204,7 +201,7 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       {
         heading: '4. Licensed Sculptor Kits & Studio Photography Rights',
         paragraphs: [
-          'Willowbrook Atelier guarantees that every sculpt kit (including editions sculpted by Ping Lau, Pat Moulton, Jan Wright, Jannie de Lange, and Tina Kewy) is 100% genuine, artist-authorized vinyl or silicone—never unauthorized "recast" copies. All studio photography, editorial descriptions, and care guides remain intellectual property of Willowbrook Atelier.',
+          `${studioName} guarantees that every sculpt kit (including editions sculpted by Ping Lau, Pat Moulton, Jan Wright, Jannie de Lange, and Tina Kewy) is 100% genuine, artist-authorized vinyl or silicone—never unauthorized "recast" copies. All studio photography, editorial descriptions, and care guides remain intellectual property of ${studioName}.`,
         ],
       },
       {
@@ -215,9 +212,9 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS.craftsmanship,
-      NEW_NURSERY_CARDS['sizing-guide'],
-      NEW_NURSERY_CARDS.about,
+      nurseryCards.craftsmanship,
+      nurseryCards['sizing-guide'],
+      nurseryCards.about,
     ],
   },
 
@@ -225,32 +222,31 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
     id: 'cookies',
     kicker: 'Legal & Browser Preferences',
     title: 'Cookie Policy',
-    subtitle:
-      'Clear explanation of essential authentication cookies, local session continuity, and our commitment against invasive tracking across Willowbrook Atelier.',
+    subtitle: `Clear explanation of essential sign-in cookies, adoption bag continuity, and site preferences across ${studioName}.`,
     effectiveDate: 'Updated December 2026',
     sections: [
       {
-        heading: '1. Why Willowbrook Atelier Uses Minimal Browser Storage',
+        heading: `1. Why ${studioName} Uses Minimal Browser Storage`,
         paragraphs: [
-          'Our nursery storefront uses cookies and browser local storage strictly to deliver dependable account authentication, preserve your Adoption Bag while comparing doll measurements and sizing charts, and remember admin-controlled sign-in policies.',
-          'We do not run programmatic ad-exchange trackers, social pixel retargeting, or invisible cross-site behavioral fingerprinting.',
+          'Our nursery storefront uses cookies and browser local storage strictly to keep your account signed in, preserve your Adoption Bag while comparing doll measurements, silhouettes, and outfits, and remember site preferences.',
+          'We do not use your browsing activity for third-party advertising networks.',
         ],
       },
       {
-        heading: '2. Categories of Active Storage & Tokens',
+        heading: '2. Categories of Active Storage',
         paragraphs: [
-          'Each storage key serves a concrete, transparent function in your shopping and commission experience:',
+          'Each storage item serves a clear purpose while you browse dolls, accessories, and custom orders:',
         ],
         bullets: [
-          'Essential Authentication Session Tokens (Firebase Auth): Maintain your signed-in state securely across Store, Product Detail, Custom Order Studio, Reviews, and My Orders pages while confirming your email verification status.',
-          'Temporary Registration Continuity Key: Briefly holds your typed name, phone number, and worldwide home address locally while you verify your new account email link, then removes itself automatically once your verified profile saves.',
-          'Zero-API Offline Address Memory: Matches global countries and cities directly from bundled client-side tables—never reading location cookies or sending queries to external analytics servers.',
+          'Account Sign-In Session: Keeps your signed-in session active across Store, Product Detail, Custom Order Studio, Reviews, and My Orders pages.',
+          'Registration Continuity: Briefly holds your typed name, phone number, and shipping address locally while you confirm your email verification link, then clears automatically once your profile saves.',
+          'Adoption Bag Continuity: Remembers selected reborn dolls, silicone babies, nursery cribs, and clothing sets in your bag while you continue browsing.',
         ],
       },
       {
-        heading: '3. Admin Authentication Controls & Google Sign-In',
+        heading: '3. Sign-In Options & Google Sign-In',
         paragraphs: [
-          'By default, Willowbrook Atelier signs in collectors with Email & Password. If the studio administrator enables optional Google Sign-In from Admin Studio, Google authentication uses standard OAuth popup session tokens strictly when you explicitly click "Continue with Google".',
+          `By default, ${studioName} signs in collectors with Email & Password. If Nursery Administration enables optional Google Sign-In, standard Google sign-in confirmation is used strictly when you explicitly click "Continue with Google".`,
         ],
       },
       {
@@ -261,9 +257,9 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS.faq,
-      NEW_NURSERY_CARDS.about,
-      NEW_NURSERY_CARDS.craftsmanship,
+      nurseryCards.faq,
+      nurseryCards.about,
+      nurseryCards.craftsmanship,
     ],
   },
 
@@ -302,14 +298,14 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       {
         heading: '4. Transit Damage & Free Restoration Guarantee',
         paragraphs: [
-          'Every parcel is insured for full retail value. In the rare event a carrier damages an exterior carton or loosens a glass eye or limb tie, take clear photographs of the outer box and inner wrap within 48 hours of arrival and contact concierge@willowbrookatelier.com. We cover 100% of return courier labels and studio restoration or replacement.',
+          `Every parcel is insured for full retail value. In the rare event a carrier damages an exterior carton or loosens a glass eye or limb tie, take clear photographs of the outer box and inner wrap within 48 hours of arrival and contact ${contactEmail}. We cover 100% of return courier labels and studio restoration or replacement.`,
         ],
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS['care-guide'],
-      NEW_NURSERY_CARDS['sizing-guide'],
-      NEW_NURSERY_CARDS.craftsmanship,
+      nurseryCards['care-guide'],
+      nurseryCards['sizing-guide'],
+      nurseryCards.craftsmanship,
     ],
   },
 
@@ -360,9 +356,9 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS['sizing-guide'],
-      NEW_NURSERY_CARDS.faq,
-      NEW_NURSERY_CARDS['care-guide'],
+      nurseryCards['sizing-guide'],
+      nurseryCards.faq,
+      nurseryCards['care-guide'],
     ],
   },
 
@@ -371,15 +367,15 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
   about: {
     id: 'about',
     kicker: 'Our Story & Philosophy',
-    title: 'About Willowbrook Atelier',
+    title: `About ${studioName}`,
     subtitle:
       'Born in Portland, Oregon from a love of classical portraiture and comforting realism—crafting collectible reborn babies and toddlers treasured around the world.',
     effectiveDate: 'Studio Monograph',
     sections: [
       {
-        heading: '1. Why Willowbrook Atelier Exists',
+        heading: `1. Why ${studioName} Exists`,
         paragraphs: [
-          'Willowbrook Atelier began as a sunlit workbench dedicated to a single standard: a reborn doll should never look painted—it should feel alive with quiet warmth, balanced weight, and expressive serenity the moment you lift it.',
+          `${studioName} began as a sunlit workbench dedicated to a single standard: a reborn doll should never look painted—it should feel alive with quiet warmth, balanced weight, and expressive serenity the moment you lift it.`,
           'Today, our nursery serves dedicated fine-art doll collectors, families preserving heirloom milestones, photographers needing authentic infant models, and healthcare specialists supporting memory-care comfort programs.',
         ],
       },
@@ -398,8 +394,8 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS.craftsmanship,
-      NEW_NURSERY_CARDS['care-guide'],
+      nurseryCards.craftsmanship,
+      nurseryCards['care-guide'],
       {
         target: 'store',
         label: 'Visit Full Doll Store',
@@ -414,7 +410,7 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
     title: 'Painting, Mohair Rooting & Weighting Process',
     subtitle:
       'How raw vinyl and liquid eco-flex silicone become lifelike reborn children across 35+ hours of layered studio artistry.',
-    effectiveDate: 'Atelier Craft Guide',
+    effectiveDate: 'Nursery Craft Guide',
     sections: [
       {
         heading: '1. Translucent Skin Layering & 3D Depth',
@@ -439,8 +435,8 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS['care-guide'],
-      NEW_NURSERY_CARDS['sizing-guide'],
+      nurseryCards['care-guide'],
+      nurseryCards['sizing-guide'],
       {
         target: 'custom-order',
         label: 'Open Custom Order Studio',
@@ -480,9 +476,9 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS['sizing-guide'],
-      NEW_NURSERY_CARDS.craftsmanship,
-      NEW_NURSERY_CARDS.faq,
+      nurseryCards['sizing-guide'],
+      nurseryCards.craftsmanship,
+      nurseryCards.faq,
     ],
   },
 
@@ -515,8 +511,8 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS['care-guide'],
-      NEW_NURSERY_CARDS.faq,
+      nurseryCards['care-guide'],
+      nurseryCards.faq,
       {
         target: 'store',
         label: 'Shop Dolls by Size',
@@ -548,13 +544,13 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       {
         heading: '3. Can I Leave a Review or Track My Order Worldwide?',
         paragraphs: [
-          'Yes! After creating and verifying your account with Email & Password, open My Orders to watch real-time crafting stages ("Sculpting & Painting", "Rooting & Weighting", "Quality Check", "Shipped") and review courier tracking numbers. Once your doll arrives, you can rate both the individual doll and Willowbrook Atelier Store directly on our website.',
+          `Yes! After creating and verifying your account with Email & Password, open My Orders to watch real-time crafting stages ("Sculpting & Painting", "Rooting & Weighting", "Quality Check", "Shipped") and review courier tracking numbers. Once your doll arrives, you can rate both the individual doll and ${studioName} Store directly on our website.`,
         ],
       },
     ],
     newPagesToExplore: [
-      NEW_NURSERY_CARDS.about,
-      NEW_NURSERY_CARDS.craftsmanship,
+      nurseryCards.about,
+      nurseryCards.craftsmanship,
       {
         target: 'custom-order',
         label: 'Design Your Custom Doll',
@@ -562,7 +558,8 @@ const INFO_DOCUMENTS: Record<Exclude<InfoPageId, 'contact'>, InfoDocument> = {
       },
     ],
   },
-};
+  };
+}
 
 
 export const InfoPage: React.FC<InfoPageProps> = ({
@@ -577,6 +574,9 @@ export const InfoPage: React.FC<InfoPageProps> = ({
   const [contactOrderRef, setContactOrderRef] = useState('');
   const [contactMessage, setContactMessage] = useState('');
   const [contactSent, setContactSent] = useState(false);
+
+  const nurseryCards = getNewNurseryCards(contactSettings.studioName);
+  const infoDocuments = getInfoDocuments(contactSettings.studioName, contactSettings.email);
 
   const handleContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -846,9 +846,9 @@ export const InfoPage: React.FC<InfoPageProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     {(
                       [
-                        NEW_NURSERY_CARDS['care-guide'],
-                        NEW_NURSERY_CARDS['sizing-guide'],
-                        NEW_NURSERY_CARDS.faq,
+                        nurseryCards['care-guide'],
+                        nurseryCards['sizing-guide'],
+                        nurseryCards.faq,
                       ] as const
                     ).map((linkCard) => (
                       <button
@@ -872,7 +872,7 @@ export const InfoPage: React.FC<InfoPageProps> = ({
           </div>
         ) : (
           (() => {
-            const docData = INFO_DOCUMENTS[page];
+            const docData = infoDocuments[page];
             return (
               <div className="max-w-4xl mx-auto space-y-8">
                 <article className="bg-white border border-[#E6D9D5] rounded-2xl p-6 sm:p-8 lg:p-10 space-y-7 shadow-xs">

@@ -93,7 +93,7 @@ function buildPositiveTemplates(
     return [
       {
         title: 'Prompt refund with zero hassle',
-        comment: `I ordered ${isStore ? 'from Willowbrook Atelier' : targetLabel} by mistake before confirming my twin choice and cancelled while it was still pending review. The refund cleared quickly and support sent a kind confirmation email right away.`,
+        comment: `I ordered ${isStore ? 'from Willowbrook Nursery' : targetLabel} by mistake before confirming my twin choice and cancelled while it was still pending review. The refund cleared quickly and support sent a kind confirmation email right away.`,
       },
       {
         title: 'Smooth cancellation and return handling',
@@ -114,7 +114,7 @@ function buildPositiveTemplates(
     return [
       {
         title: 'Arrived double-boxed and spotless',
-        comment: `My parcel for ${isStore ? 'Willowbrook Atelier' : targetLabel} arrived two days ahead of schedule in protective double-walled wrapping. The hair set stayed neat, the swaddle smelled fresh, and tracking updated at every hub.`,
+        comment: `My parcel for ${isStore ? 'Willowbrook Nursery' : targetLabel} arrived two days ahead of schedule in protective double-walled wrapping. The hair set stayed neat, the swaddle smelled fresh, and tracking updated at every hub.`,
       },
       {
         title: 'Careful international shipping',
@@ -169,7 +169,7 @@ function buildPositiveTemplates(
     {
       title: isStore ? 'Heirloom studio with true lifelike poise' : `${targetLabel} looks remarkably lifelike`,
       comment: isStore
-        ? 'Every detail across Willowbrook Atelier—from honest photography to signed certificates and balanced weighting—makes this my trusted nursery for collector dolls.'
+        ? 'Every detail across Willowbrook Nursery—from honest photography to signed certificates and balanced weighting—makes this my trusted nursery for collector dolls.'
         : `${targetLabel} exceeded every hope. The skin mottling, realistic weight distribution, and gentle expression bring immediate warmth to our nursery shelf.`,
     },
     {
@@ -286,7 +286,7 @@ export function generateBatchReviews(params: {
 
   for (let i = 0; i < safeCount; i++) {
     let productId = '';
-    let productTitle = 'Willowbrook Atelier Store';
+    let productTitle = 'Willowbrook Nursery Store';
 
     if (targetType === 'product') {
       const targetProd =

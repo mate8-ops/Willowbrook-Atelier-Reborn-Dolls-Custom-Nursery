@@ -24,17 +24,14 @@ import {
   Globe,
   KeyRound,
   Loader2,
-  Tag,
   Webhook,
   Code2,
   Send,
   Power,
+  Stamp,
 } from 'lucide-react';
 import {
   ContactSettings,
-  DiscountRule,
-  DiscountScope,
-  DiscountType,
   DispatchedEmail,
   EditionType,
   EmailDesignSettings,
@@ -51,6 +48,10 @@ import {
   SearchedProductCandidate,
   SyncedUserCart,
   UserProfile,
+  WatermarkPosition,
+  WatermarkSize,
+  WatermarkStyle,
+  WatermarkTone,
 } from '../types';
 import { compressImageFile, formatCurrency } from '../utils/imageHelpers';
 import { STUDIO_ASSETS } from '../data/seedDolls';
@@ -62,6 +63,12 @@ import {
 import { DEFAULT_EMAIL_DESIGN, buildBrandedEmailHtml } from '../utils/emailTemplates';
 import { ResilientImage } from './ResilientImage';
 import { StarRatingRow } from './ReviewsSection';
+import {
+  DEFAULT_WATERMARK_SETTINGS,
+  WatermarkConfig,
+  WatermarkOverlay,
+  normalizeWatermarkSettings,
+} from './WatermarkOverlay';
 
 interface AdminDashboardProps {
   products: Product[];
@@ -69,7 +76,6 @@ interface AdminDashboardProps {
   users: UserProfile[];
   reviews: Review[];
   carts: SyncedUserCart[];
-  discounts: DiscountRule[];
   emailDesign: Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>;
   dispatchedEmails: DispatchedEmail[];
   contactSettings: ContactSettings;
@@ -124,15 +130,11 @@ interface AdminDashboardProps {
   ) => Promise<void>;
   onDeleteReviewAdmin: (reviewId: string) => Promise<void>;
   onApproveSearchedProducts: (candidates: SearchedProductCandidate[]) => Promise<void>;
-  onCreateDiscount: (
-    payload: Omit<DiscountRule, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>
-  ) => Promise<void>;
-  onToggleDiscount: (discountId: string, active: boolean) => Promise<void>;
-  onDeleteDiscount: (discountId: string) => Promise<void>;
-  onResendDiscountEmails: (rule: DiscountRule) => Promise<number>;
   onSaveEmailDesign: (
     design: Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
   ) => Promise<void>;
+  watermarkSettings: WatermarkConfig;
+  onSaveWatermarkSettings: (settings: WatermarkConfig) => Promise<void>;
   getIdToken: () => Promise<string>;
   onExitAdmin: () => void;
 }
@@ -170,8 +172,6 @@ const EMPTY_FORM: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> 
   sculptor: '',
   category: 'Toddler Dolls',
   price: 495,
-  compareAtPrice: undefined,
-  discountPercent: undefined,
   sizeInches: 26,
   weightLbs: 6.5,
   material: 'Silicone-Vinyl & Doe Suede Body',
@@ -193,7 +193,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   users,
   reviews,
   carts,
-  discounts,
   emailDesign,
   dispatchedEmails,
   contactSettings,
@@ -219,11 +218,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateReviewAdmin,
   onDeleteReviewAdmin,
   onApproveSearchedProducts,
-  onCreateDiscount,
-  onToggleDiscount,
-  onDeleteDiscount,
-  onResendDiscountEmails,
   onSaveEmailDesign,
+  watermarkSettings,
+  onSaveWatermarkSettings,
   getIdToken,
   onExitAdmin,
 }) => {
@@ -231,10 +228,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'products'
     | 'orders'
     | 'users'
-    | 'discounts'
+    | 'carts'
     | 'reviews'
     | 'emails'
     | 'integrations'
+    | 'watermark'
     | 'contact'
     | 'settings'
   >('products');
@@ -318,19 +316,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editRevComment, setEditRevComment] = useState('');
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
-  // Discounts & Cart Campaigns State
-  const [discTitle, setDiscTitle] = useState('Collector Nursery Privilege');
-  const [discCode, setDiscCode] = useState('ATELIER15');
-  const [discScope, setDiscScope] = useState<DiscountScope>('general');
-  const [discType, setDiscType] = useState<DiscountType>('percent');
-  const [discValue, setDiscValue] = useState<number>(15);
-  const [discMinSubtotal, setDiscMinSubtotal] = useState<number>(0);
-  const [discTargetUids, setDiscTargetUids] = useState<string[]>([]);
-  const [discDescription, setDiscDescription] = useState(
-    'Enjoy seasonal savings automatically applied to your Willowbrook Adoption Bag.'
-  );
-  const [creatingDiscount, setCreatingDiscount] = useState(false);
-
   // Branded Email Studio & Outbox State
   const [emailDesignDraft, setEmailDesignDraft] = useState<
     Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
@@ -343,12 +328,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEmailDesignDraft(emailDesign);
   }, [emailDesign]);
 
+  // Store Watermark Studio State
+  const [watermarkDraft, setWatermarkDraft] = useState<WatermarkConfig>(() => {
+    const normalized = normalizeWatermarkSettings(watermarkSettings);
+    return {
+      ...normalized,
+      text: normalized.text.trim() || contactSettings.studioName,
+    };
+  });
+  const [savingWatermark, setSavingWatermark] = useState(false);
+
+  useEffect(() => {
+    const normalized = normalizeWatermarkSettings(watermarkSettings);
+    setWatermarkDraft({
+      ...normalized,
+      text: normalized.text.trim() || contactSettings.studioName,
+    });
+  }, [watermarkSettings, contactSettings.studioName]);
+
   // Integrations / Webhook State
   const [integrationInfo, setIntegrationInfo] = useState<IntegrationSettings | null>(null);
   const [outboundUrlDraft, setOutboundUrlDraft] = useState('');
   const [loadingIntegrations, setLoadingIntegrations] = useState(false);
   const [savingIntegrations, setSavingIntegrations] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [webhookTestMsg, setWebhookTestMsg] = useState('');
 
   // Auto Product Search & Approval Pop-Up Modal State
   const [autoSearchCount, setAutoSearchCount] = useState<number>(6);
@@ -458,11 +463,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           'Lavinia Toddler Kit · 26" · 6.5 lbs',
           'Fair Rosy Mottled · Micro-Rooted Chestnut Mohair',
         ],
-        discountCode: discCode || 'ATELIER15',
-        discountLabel: '15% Collector Savings',
-        discountDescription: discDescription,
       }),
-    [previewEventType, emailDesignDraft, contactSettings, discCode, discDescription]
+    [previewEventType, emailDesignDraft, contactSettings]
   );
 
   // Compute real per-user order stats from orders list
@@ -699,6 +701,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleSaveWatermarkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWatermark(true);
+    try {
+      const trimmedText = watermarkDraft.text.trim();
+      const storedText =
+        !trimmedText || trimmedText === contactSettings.studioName.trim()
+          ? ''
+          : trimmedText;
+      await onSaveWatermarkSettings({
+        ...watermarkDraft,
+        text: storedText,
+      });
+      notify(
+        watermarkDraft.enabled
+          ? 'Store image watermark updated live across all product photos'
+          : 'Store image watermark disabled across all product photos'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update watermark settings.');
+    } finally {
+      setSavingWatermark(false);
+    }
+  };
+
   const handleChangeAdminPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminPwdError('');
@@ -780,8 +807,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       sculptor: product.sculptor,
       category: product.category,
       price: product.price,
-      compareAtPrice: product.compareAtPrice,
-      discountPercent: product.discountPercent,
       sizeInches: product.sizeInches,
       weightLbs: product.weightLbs,
       material: product.material,
@@ -865,32 +890,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     setSavingProduct(true);
     try {
-      const hasValidDiscount =
-        typeof formData.compareAtPrice === 'number' &&
-        Number.isFinite(formData.compareAtPrice) &&
-        formData.compareAtPrice > formData.price;
-      const computedPct = hasValidDiscount
-        ? Math.min(
-            90,
-            Math.max(
-              1,
-              Math.round(
-                ((Number(formData.compareAtPrice) - formData.price) /
-                  Number(formData.compareAtPrice)) *
-                  100
-              )
-            )
-          )
-        : undefined;
       const cleanPayload: Omit<Product, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> = {
         ...formData,
-        compareAtPrice: hasValidDiscount ? Number(formData.compareAtPrice) : undefined,
-        discountPercent: computedPct,
       };
-      if (!hasValidDiscount) {
-        delete cleanPayload.compareAtPrice;
-        delete cleanPayload.discountPercent;
-      }
 
       if (editingProductId) {
         await onUpdateProduct(editingProductId, cleanPayload);
@@ -983,7 +985,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               Return to Storefront
             </button>
             <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#23141D]">
-              Atelier Administration
+              {contactSettings.studioName} Administration
             </h1>
           </div>
 
@@ -1054,15 +1056,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('discounts')}
+              onClick={() => setActiveTab('carts')}
               className={`pb-3 text-xs sm:text-sm font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'discounts'
+                activeTab === 'carts'
                   ? 'border-[#5E2347] text-[#5E2347]'
                   : 'border-transparent text-[#6E5863] hover:text-[#23141D]'
               }`}
             >
-              <Tag className="w-4 h-4" />
-              Discounts &amp; Carts ({discounts.length})
+              <ShoppingBag className="w-4 h-4" />
+              Active Carts ({carts.length})
             </button>
             <button
               type="button"
@@ -1098,7 +1100,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }`}
             >
               <Webhook className="w-4 h-4" />
-              Webhook &amp; API
+              Store Feed &amp; Webhook
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('watermark')}
+              className={`pb-3 text-xs sm:text-sm font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'watermark'
+                  ? 'border-[#5E2347] text-[#5E2347]'
+                  : 'border-transparent text-[#6E5863] hover:text-[#23141D]'
+              }`}
+            >
+              <Stamp className="w-4 h-4" />
+              Watermark
             </button>
             <button
               type="button"
@@ -1109,7 +1123,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-[#6E5863] hover:text-[#23141D]'
               }`}
             >
-              Contact Info
+              Website &amp; Contact
             </button>
             <button
               type="button"
@@ -1355,16 +1369,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </td>
                       <td className="py-3.5 px-4 font-semibold text-[#5E2347] tabular-nums whitespace-nowrap">
                         <div>{formatCurrency(p.price)}</div>
-                        {p.compareAtPrice && p.compareAtPrice > p.price && (
-                          <div className="text-[11px] font-normal text-[#6E5863]">
-                            <span className="line-through mr-1">
-                              {formatCurrency(p.compareAtPrice)}
-                            </span>
-                            <span className="text-[#9E7334] font-medium">
-                              -{p.discountPercent || Math.round(((p.compareAtPrice - p.price) / p.compareAtPrice) * 100)}%
-                            </span>
-                          </div>
-                        )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <button
@@ -1519,7 +1523,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <th className="py-3.5 px-4">Phone &amp; Address</th>
                     <th className="py-3.5 px-4">Orders</th>
                     <th className="py-3.5 px-4">Lifetime Spend</th>
-                    <th className="py-3.5 px-4">Reseller API</th>
+                    <th className="py-3.5 px-4">Partner Feed</th>
                     <th className="py-3.5 px-5 text-right">Details</th>
                   </tr>
                 </thead>
@@ -1570,12 +1574,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 await onToggleUserApiAccess(u, !apiOn);
                                 notify(
                                   !apiOn
-                                    ? `Reseller API enabled for ${u.displayName}`
-                                    : `Reseller API disabled for ${u.displayName}`
+                                    ? `Partner storefront feed enabled for ${u.displayName}`
+                                    : `Partner storefront feed disabled for ${u.displayName}`
                                 );
                               } catch (err) {
                                 notify(
-                                  err instanceof Error ? err.message : 'Unable to toggle user API access.'
+                                  err instanceof Error ? err.message : 'Unable to toggle partner storefront access.'
                                 );
                               } finally {
                                 setTogglingApiUid(null);
@@ -1620,266 +1624,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 3B: DISCOUNTS & CARTS */}
-        {activeTab === 'discounts' && (
+        {/* TAB 3B: COLLECTOR CARTS WATCH */}
+        {activeTab === 'carts' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Create Discount & Auto-Email Form */}
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setCreatingDiscount(true);
-                  try {
-                    await onCreateDiscount({
-                      title: discTitle.trim() || 'Collector Savings',
-                      code: discCode.trim().toUpperCase() || 'ATELIER15',
-                      scope: discScope,
-                      discountType: discType,
-                      value: Math.max(1, Number(discValue) || 10),
-                      minSubtotal: Math.max(0, Number(discMinSubtotal) || 0),
-                      targetUserIds: discScope === 'selected-users' ? discTargetUids : [],
-                      active: true,
-                      description: discDescription.trim(),
-                    });
-                    notify('Discount saved & branded emails dispatched to matching collectors');
-                  } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Unable to create discount.');
-                  } finally {
-                    setCreatingDiscount(false);
-                  }
-                }}
-                className="lg:col-span-6 bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs"
-              >
-                <div>
-                  <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-0.5">
-                    Automatic Discounts &amp; Collector Blasts
-                  </p>
-                  <h2 className="font-display text-2xl font-semibold text-[#23141D]">
-                    Create Discount &amp; Auto-Email Users
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Offer Title</label>
-                    <input
-                      type="text"
-                      required
-                      value={discTitle}
-                      onChange={(e) => setDiscTitle(e.target.value)}
-                      className="w-full px-3 py-2 text-xs sm:text-sm bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Privilege Code</label>
-                    <input
-                      type="text"
-                      required
-                      value={discCode}
-                      onChange={(e) => setDiscCode(e.target.value.toUpperCase())}
-                      className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Target Audience Scope</label>
-                    <select
-                      value={discScope}
-                      onChange={(e) => setDiscScope(e.target.value as DiscountScope)}
-                      className="w-full px-3 py-2 text-xs sm:text-sm bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
-                    >
-                      <option value="general">General Storewide Discount</option>
-                      <option value="cart-users">Collectors With Items in Cart ({carts.length})</option>
-                      <option value="selected-users">Selected Individual Users</option>
-                      <option value="all-users">All Registered Users ({users.length})</option>
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-medium mb-1">Type</label>
-                      <select
-                        value={discType}
-                        onChange={(e) => setDiscType(e.target.value as DiscountType)}
-                        className="w-full px-2.5 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
-                      >
-                        <option value="percent">% Off</option>
-                        <option value="fixed">$ USD Off</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium mb-1">Amount</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={discType === 'percent' ? 90 : 5000}
-                        value={discValue}
-                        onChange={(e) => setDiscValue(Number(e.target.value))}
-                        className="w-full px-2.5 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg tabular-nums"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium mb-1">Minimum Cart Subtotal (USD)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={25000}
-                    value={discMinSubtotal}
-                    onChange={(e) => setDiscMinSubtotal(Number(e.target.value))}
-                    className="w-full sm:w-48 px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg tabular-nums"
-                  />
-                </div>
-
-                {discScope === 'selected-users' && (
-                  <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3 space-y-2 max-h-44 overflow-y-auto">
-                    <p className="text-[11px] font-semibold text-[#5E2347]">
-                      Select Users to Receive Discount ({discTargetUids.length} picked)
-                    </p>
-                    {users.map((u) => (
-                      <label key={u.uid} className="flex items-center gap-2 text-xs cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={discTargetUids.includes(u.uid)}
-                          onChange={(e) =>
-                            setDiscTargetUids((prev) =>
-                              e.target.checked
-                                ? [...prev, u.uid]
-                                : prev.filter((id) => id !== u.uid)
-                            )
-                          }
-                          className="w-3.5 h-3.5 accent-[#5E2347]"
-                        />
-                        <span className="truncate font-medium text-[#23141D]">{u.displayName}</span>
-                        <span className="text-[#6E5863] truncate">({u.email})</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium mb-1">Email &amp; Checkout Note</label>
-                  <textarea
-                    rows={2}
-                    value={discDescription}
-                    onChange={(e) => setDiscDescription(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={creatingDiscount}
-                  className="btn-shine px-4 py-2.5 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60 inline-flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5 text-[#E7C896]" />
-                  {creatingDiscount
-                    ? 'Creating & Emailing Collectors...'
-                    : 'Create Discount & Auto-Email Users'}
-                </button>
-              </form>
-
-              {/* Active Collector Carts Right Now */}
-              <div className="lg:col-span-6 bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
-                <div>
-                  <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-0.5">
-                    Live Cart Watch
-                  </p>
-                  <h2 className="font-display text-2xl font-semibold text-[#23141D]">
-                    Collectors Currently Holding Cart Items ({carts.length})
-                  </h2>
-                </div>
-                {carts.length === 0 ? (
-                  <p className="text-xs text-[#6E5863] py-6 text-center bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl">
-                    No active signed-in collector carts recorded yet. Verified users who add dolls
-                    to their Adoption Bag appear here automatically.
-                  </p>
-                ) : (
-                  <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-                    {carts.map((c) => (
-                      <div
-                        key={c.userId}
-                        className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3.5 text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#23141D]">
-                            {c.userName} ({c.userEmail})
-                          </span>
-                          <span className="font-semibold text-[#5E2347] tabular-nums">
-                            {formatCurrency(c.subtotal)} · {c.itemCount} item(s)
-                          </span>
-                        </div>
-                        <p className="text-[#5A4651] truncate">{c.itemTitles.join(', ')}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Saved Discounts List */}
             <div className="bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
-              <h3 className="font-display text-2xl font-semibold text-[#23141D]">
-                Configured Discounts ({discounts.length})
-              </h3>
-              {discounts.length === 0 ? (
-                <p className="text-xs text-[#6E5863] py-6 text-center">
-                  No discount rules published yet. Use the creator above to launch a storewide,
-                  cart-holder, or user-specific privilege.
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-0.5">
+                  Live Cart Watch
+                </p>
+                <h2 className="font-display text-2xl font-semibold text-[#23141D]">
+                  Collectors Currently Holding Cart Items ({carts.length})
+                </h2>
+              </div>
+              {carts.length === 0 ? (
+                <p className="text-xs text-[#6E5863] py-6 text-center bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl">
+                  No active signed-in collector carts recorded yet. Verified users who add dolls to
+                  their Adoption Bag appear here automatically.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {discounts.map((rule) => (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {carts.map((c) => (
                     <div
-                      key={rule.id}
-                      className="border border-[#E6D9D5] rounded-xl p-4 space-y-2.5 bg-[#FAF7F5]/60"
+                      key={c.userId}
+                      className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3.5 text-xs space-y-1"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#5E2347] text-white">
-                            {rule.code}
-                          </span>
-                          <span className="text-xs font-semibold text-[#23141D]">
-                            {rule.discountType === 'percent'
-                              ? `${rule.value}% Off`
-                              : `${formatCurrency(rule.value)} Off`}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded border border-[#E6D9D5] bg-white text-[#5E2347] capitalize">
-                          {rule.scope}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#23141D]">
+                          {c.userName} ({c.userEmail})
+                        </span>
+                        <span className="font-semibold text-[#5E2347] tabular-nums">
+                          {formatCurrency(c.subtotal)} · {c.itemCount} item(s)
                         </span>
                       </div>
-                      <p className="text-sm font-semibold text-[#23141D]">{rule.title}</p>
-                      <p className="text-xs text-[#5A4651]">{rule.description}</p>
-                      <div className="pt-2 border-t border-[#E6D9D5] flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onToggleDiscount(rule.id, !rule.active)}
-                            className="px-2.5 py-1 rounded border border-[#E6D9D5] bg-white hover:bg-[#F4ECE9] font-medium text-[#5E2347]"
-                          >
-                            {rule.active ? 'Active (Pause)' : 'Paused (Activate)'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const sent = await onResendDiscountEmails(rule);
-                              notify(`Sent branded discount email to ${sent} collector(s)`);
-                            }}
-                            className="px-2.5 py-1 rounded border border-[#E6D9D5] bg-white hover:bg-[#F4ECE9] inline-flex items-center gap-1"
-                          >
-                            <Send className="w-3 h-3" />
-                            Email Users
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteDiscount(rule.id)}
-                          className="p-1.5 rounded border border-[#E6D9D5] bg-white text-[#9B3B4E] hover:bg-[#FAF3F5]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <p className="text-[#5A4651] truncate">{c.itemTitles.join(', ')}</p>
                     </div>
                   ))}
                 </div>
@@ -2495,7 +2272,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ['autoSendCustomDoll', 'Auto-email when user customizes a doll'],
                       ['autoSendAdoptDoll', 'Auto-email when user adopts a doll'],
                       ['autoSendAccessories', 'Auto-email on Clothing & Accessories order'],
-                      ['autoSendDiscount', 'Auto-email users when granted a discount'],
                     ] as const
                   ).map(([field, label]) => (
                     <label key={field} className="flex items-center gap-2 cursor-pointer text-[#4A3842]">
@@ -2542,7 +2318,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         ['custom-doll', 'Custom Doll'],
                         ['adopt-doll', 'Adopt Doll'],
                         ['accessories-purchase', 'Accessories'],
-                        ['discount', 'Discount'],
                       ] as const
                     ).map(([evt, label]) => (
                       <button
@@ -2580,7 +2355,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {dispatchedEmails.length === 0 ? (
                 <p className="text-xs text-[#6E5863] py-6 text-center">
                   No automatic emails have been logged yet. Actions like adding to cart, adopting,
-                  customizing, or creating discounts will populate this archive immediately.
+                  or commissioning custom dolls will populate this archive immediately.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -2697,31 +2472,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <code className="flex-1 min-w-0 font-mono text-xs bg-white border border-[#E6D9D5] rounded-lg px-3 py-2 text-[#23141D] break-all">
-                          {typeof window !== 'undefined' ? window.location.origin : ''}
-                          {integrationInfo.webhookUrlFull || integrationInfo.webhookUrlMasked}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const full = `${typeof window !== 'undefined' ? window.location.origin : ''}${
-                              integrationInfo.webhookUrlFull || integrationInfo.webhookUrlMasked
-                            }`;
-                            try {
-                              await navigator.clipboard.writeText(full);
-                              setCopiedWebhook(true);
-                              setTimeout(() => setCopiedWebhook(false), 1800);
-                            } catch {
-                              // Ignore clipboard errors
-                            }
-                          }}
-                          className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white inline-flex items-center gap-1.5"
-                        >
-                          {copiedWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                          {copiedWebhook ? 'Copied' : 'Copy Webhook URL'}
-                        </button>
-                      </div>
+                      {(() => {
+                        const rawWebhook =
+                          integrationInfo.webhookUrlFull || integrationInfo.webhookUrlMasked || '';
+                        const resolvedWebhookUrl =
+                          rawWebhook.startsWith('http://') || rawWebhook.startsWith('https://')
+                            ? rawWebhook
+                            : `${typeof window !== 'undefined' ? window.location.origin : ''}${rawWebhook}`;
+                        const isPrivateDevPreview = resolvedWebhookUrl.includes('ais-dev-');
+
+                        return (
+                          <>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code className="flex-1 min-w-0 font-mono text-xs bg-white border border-[#E6D9D5] rounded-lg px-3 py-2 text-[#23141D] break-all">
+                                {resolvedWebhookUrl}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(resolvedWebhookUrl);
+                                    setCopiedWebhook(true);
+                                    setTimeout(() => setCopiedWebhook(false), 1800);
+                                  } catch {
+                                    // Ignore clipboard errors
+                                  }
+                                }}
+                                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white inline-flex items-center gap-1.5"
+                              >
+                                {copiedWebhook ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                {copiedWebhook ? 'Copied' : 'Copy Webhook URL'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={testingWebhook}
+                                onClick={async () => {
+                                  setTestingWebhook(true);
+                                  setWebhookTestMsg('');
+                                  try {
+                                    const tokenMatch = resolvedWebhookUrl.match(/[?&]token=([^&]+)/);
+                                    const localTestUrl = tokenMatch
+                                      ? `/api/webhook/products?token=${encodeURIComponent(tokenMatch[1])}`
+                                      : resolvedWebhookUrl;
+                                    const resp = await fetch(localTestUrl);
+                                    const data = await resp.json();
+                                    if (!resp.ok) {
+                                      throw new Error(data?.error || `HTTP ${resp.status}`);
+                                    }
+                                    setWebhookTestMsg(
+                                      `Live feed verified: ${Number(data.count || 0)} products ready with current catalog pricing.`
+                                    );
+                                  } catch (err) {
+                                    setWebhookTestMsg(
+                                      `Feed check failed: ${err instanceof Error ? err.message : 'Unable to reach webhook'}`
+                                    );
+                                  } finally {
+                                    setTestingWebhook(false);
+                                  }
+                                }}
+                                className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[#E6D9D5] bg-white text-[#23141D] hover:bg-[#F4ECE9] disabled:opacity-60"
+                              >
+                                {testingWebhook ? 'Testing...' : 'Test Webhook Feed'}
+                              </button>
+                            </div>
+
+                            {webhookTestMsg && (
+                              <p className="text-xs font-medium text-[#5E2347]">{webhookTestMsg}</p>
+                            )}
+
+                            {isPrivateDevPreview && (
+                              <p className="text-xs text-[#7D4B16] bg-[#FDF6EC] border border-[#E6D3B3] rounded-lg px-3 py-2 leading-relaxed">
+                                Note: You are currently viewing the private developer preview (
+                                <code>ais-dev-...</code>). External apps like Lovable cannot reach{' '}
+                                <code>ais-dev-</code> URLs because they require your Google sign-in
+                                cookie. Click <strong>Share / Deploy</strong> in AI Studio first and
+                                copy the Webhook URL from your live <strong>Shared / Deployed</strong>{' '}
+                                app URL.
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div className="border-t border-[#E6D9D5] pt-4 space-y-2.5">
@@ -2764,13 +2599,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-xs">
               <div className="space-y-1">
                 <h3 className="font-display text-xl font-semibold text-[#23141D]">
-                  Individual User Reseller API Access
+                  Individual User Partner Storefront Access
                 </h3>
                 <p className="text-xs text-[#6E5863]">
                   Currently{' '}
                   <strong>{users.filter((u) => u.apiAccessEnabled === true).length}</strong> user(s)
-                  enabled for Reseller API feeds. All other users remain disabled and see nothing
-                  about API access inside their profile.
+                  enabled for partner catalog feeds. All other users remain disabled and see nothing
+                  about partner feeds inside their profile.
                 </p>
               </div>
               <button
@@ -2793,21 +2628,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             >
               <div>
                 <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-1">
-                  Live Storefront Contact Details
+                  Website Identity &amp; Live Storefront Details
                 </p>
                 <h2 className="font-display text-2xl font-semibold text-[#23141D]">
-                  Edit Contact Us &amp; Footer Information
+                  Website Name, Contact Us &amp; Footer
                 </h2>
                 <p className="text-xs text-[#6E5863] mt-1 leading-relaxed">
-                  Changes saved here update Contact Us details and the website frontpage footer
-                  immediately for every visitor.
+                  Changes saved here automatically update your website name across the header,
+                  browser tab, storefront pages, reviews, emails, Contact Us, and footer for every
+                  visitor.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E6D9D5]">
                 <div>
                   <label className="block text-xs font-medium text-[#23141D] mb-1">
-                    Studio Name
+                    Website / Brand Name
                   </label>
                   <input
                     type="text"
@@ -2818,8 +2654,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) =>
                       setContactDraft({ ...contactDraft, studioName: e.target.value })
                     }
+                    placeholder="e.g. Willowbrook Nursery"
                     className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
                   />
+                  <p className="text-[11px] text-[#6E5863] mt-1">
+                    Updates the top header wordmark, page titles, footer, and emails immediately.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#23141D] mb-1">
@@ -2911,10 +2751,372 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   disabled={savingContact}
                   className="btn-shine px-5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60"
                 >
-                  {savingContact ? 'Saving Contact Info...' : 'Save Contact Info Live'}
+                  {savingContact ? 'Saving Website Settings...' : 'Save Website Name & Contact Live'}
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* TAB 7: STORE IMAGE WATERMARK STUDIO */}
+        {activeTab === 'watermark' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleSaveWatermarkSubmit}
+              className="lg:col-span-7 bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-7 space-y-6 shadow-xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E6D9D5] pb-4">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-1">
+                    Store Photo Protection &amp; Branding
+                  </p>
+                  <h2 className="font-display text-2xl font-semibold text-[#23141D]">
+                    Store Image Watermark Controls
+                  </h2>
+                  <p className="text-xs text-[#6E5863] mt-1 leading-relaxed">
+                    Turn product watermarks on or off and customize how your nursery mark appears
+                    across store doll cards, detail galleries, and fullscreen previews.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={watermarkDraft.enabled}
+                  onClick={() =>
+                    setWatermarkDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
+                  }
+                  className={`px-3.5 py-2 rounded-lg border text-xs font-medium inline-flex items-center gap-2 transition-colors shrink-0 ${
+                    watermarkDraft.enabled
+                      ? 'bg-[#5E2347] border-[#5E2347] text-white'
+                      : 'bg-[#FAF7F5] border-[#E6D9D5] text-[#5A4651] hover:text-[#23141D]'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  {watermarkDraft.enabled ? 'Watermark Enabled' : 'Watermark Disabled'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-[#23141D]">
+                      Watermark Name
+                    </label>
+                    {watermarkDraft.text.trim() !== contactSettings.studioName.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWatermarkDraft((prev) => ({
+                            ...prev,
+                            text: contactSettings.studioName,
+                          }))
+                        }
+                        className="text-[11px] font-medium text-[#5E2347] hover:underline"
+                      >
+                        Use Current Name
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={watermarkDraft.text}
+                    onChange={(e) =>
+                      setWatermarkDraft((prev) => ({ ...prev, text: e.target.value }))
+                    }
+                    placeholder={contactSettings.studioName}
+                    className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
+                  />
+                  <p className="text-[11px] text-[#6E5863] mt-1">
+                    {!watermarkDraft.text.trim() ||
+                    watermarkDraft.text.trim() === contactSettings.studioName.trim()
+                      ? `Using current website name (${contactSettings.studioName}) as default watermark. Type any custom name above to change it.`
+                      : `Custom watermark name active. Clear or click "Use Current Name" to restore ${contactSettings.studioName}.`}
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#23141D] mb-1">
+                    Secondary Line (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={watermarkDraft.subtext}
+                    onChange={(e) =>
+                      setWatermarkDraft((prev) => ({ ...prev, subtext: e.target.value }))
+                    }
+                    placeholder="e.g. Protected Nursery Photo"
+                    className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
+                  />
+                </div>
+              </div>
+
+              {/* Watermark Layout Style */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#23141D]">
+                  Watermark Appearance Style
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'diagonal-tiled',
+                        title: 'Diagonal Tiled',
+                        desc: 'Repeating pattern across entire photo',
+                      },
+                      {
+                        id: 'center-stamp',
+                        title: 'Center Stamp',
+                        desc: 'Framed nursery seal in photo center',
+                      },
+                      {
+                        id: 'corner-badge',
+                        title: 'Corner Badge',
+                        desc: 'Neat crest anchored to a corner',
+                      },
+                      {
+                        id: 'bottom-ribbon',
+                        title: 'Edge Ribbon',
+                        desc: 'Clean translucent band across photo',
+                      },
+                      {
+                        id: 'crosshatch-seal',
+                        title: 'Mesh + Corner Seal',
+                        desc: 'Soft background pattern plus badge',
+                      },
+                    ] as { id: WatermarkStyle; title: string; desc: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        setWatermarkDraft((prev) => ({ ...prev, style: item.id }))
+                      }
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        watermarkDraft.style === item.id
+                          ? 'border-[#5E2347] bg-[#FAF3F5] ring-1 ring-[#5E2347]'
+                          : 'border-[#E6D9D5] bg-white hover:bg-[#FAF7F5]'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-[#23141D]">{item.title}</p>
+                      <p className="text-[11px] text-[#6E5863] mt-0.5 leading-snug">
+                        {item.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Placement, Color Tone & Size */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[#E6D9D5]">
+                <div>
+                  <label className="block text-xs font-medium text-[#23141D] mb-1.5">
+                    Placement
+                  </label>
+                  <select
+                    value={watermarkDraft.position}
+                    disabled={
+                      watermarkDraft.style === 'diagonal-tiled' ||
+                      watermarkDraft.style === 'center-stamp'
+                    }
+                    onChange={(e) =>
+                      setWatermarkDraft((prev) => ({
+                        ...prev,
+                        position: e.target.value as WatermarkPosition,
+                      }))
+                    }
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347] disabled:opacity-50"
+                  >
+                    <option value="bottom-right">Bottom Right</option>
+                    <option value="bottom-left">Bottom Left</option>
+                    <option value="top-right">Top Right</option>
+                    <option value="top-left">Top Left</option>
+                    <option value="center">Center</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#23141D] mb-1.5">
+                    Color Tone
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'light', label: 'Ivory', dot: 'bg-white border-[#D6C7C2]' },
+                        { id: 'dark', label: 'Espresso', dot: 'bg-[#1E1118] border-[#1E1118]' },
+                        { id: 'plum', label: 'Plum', dot: 'bg-[#5E2347] border-[#5E2347]' },
+                        { id: 'gold', label: 'Gold', dot: 'bg-[#E7C896] border-[#B88B4A]' },
+                      ] as { id: WatermarkTone; label: string; dot: string }[]
+                    ).map((toneOpt) => (
+                      <button
+                        key={toneOpt.id}
+                        type="button"
+                        onClick={() =>
+                          setWatermarkDraft((prev) => ({ ...prev, tone: toneOpt.id }))
+                        }
+                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 ${
+                          watermarkDraft.tone === toneOpt.id
+                            ? 'border-[#5E2347] bg-[#FAF3F5] text-[#5E2347]'
+                            : 'border-[#E6D9D5] bg-white text-[#5A4651]'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full border ${toneOpt.dot}`} />
+                        {toneOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#23141D] mb-1.5">
+                    Text Scale
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'sm', label: 'Small' },
+                        { id: 'md', label: 'Medium' },
+                        { id: 'lg', label: 'Large' },
+                      ] as { id: WatermarkSize; label: string }[]
+                    ).map((sz) => (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() =>
+                          setWatermarkDraft((prev) => ({ ...prev, size: sz.id }))
+                        }
+                        className={`py-1.5 rounded-lg border text-[11px] font-medium ${
+                          watermarkDraft.size === sz.id
+                            ? 'border-[#5E2347] bg-[#5E2347] text-white'
+                            : 'border-[#E6D9D5] bg-white text-[#5A4651] hover:text-[#23141D]'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Opacity & Tilt Sliders */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2 border-t border-[#E6D9D5]">
+                <div>
+                  <div className="flex items-center justify-between text-xs font-medium text-[#23141D] mb-1.5">
+                    <span>Watermark Opacity</span>
+                    <span className="font-mono tabular-nums text-[#5E2347]">
+                      {Math.round(watermarkDraft.opacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.08}
+                    max={0.75}
+                    step={0.02}
+                    value={watermarkDraft.opacity}
+                    onChange={(e) =>
+                      setWatermarkDraft((prev) => ({
+                        ...prev,
+                        opacity: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full accent-[#5E2347]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs font-medium text-[#23141D] mb-1.5">
+                    <span>Rotation Angle</span>
+                    <span className="font-mono tabular-nums text-[#5E2347]">
+                      {watermarkDraft.rotation}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    disabled={
+                      watermarkDraft.style === 'corner-badge' ||
+                      watermarkDraft.style === 'bottom-ribbon'
+                    }
+                    value={watermarkDraft.rotation}
+                    onChange={(e) =>
+                      setWatermarkDraft((prev) => ({
+                        ...prev,
+                        rotation: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full accent-[#5E2347] disabled:opacity-40"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#E6D9D5] flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWatermarkDraft({
+                      ...DEFAULT_WATERMARK_SETTINGS,
+                      text: contactSettings.studioName,
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[#E6D9D5] bg-white text-[#5A4651] hover:text-[#23141D] hover:bg-[#FAF7F5]"
+                >
+                  Reset to Default
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingWatermark}
+                  className="btn-shine px-5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60"
+                >
+                  {savingWatermark ? 'Applying Watermark...' : 'Save Watermark Settings Live'}
+                </button>
+              </div>
+            </form>
+
+            {/* Live Store Photo Preview Panel */}
+            <div className="lg:col-span-5 bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs lg:sticky lg:top-24">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A]">
+                    Live Store Photo Preview
+                  </p>
+                  <h3 className="font-display text-xl font-semibold text-[#23141D]">
+                    {watermarkDraft.enabled ? 'Protected Store View' : 'Unwatermarked View'}
+                  </h3>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border ${
+                    watermarkDraft.enabled
+                      ? 'bg-[#FAF3F5] border-[#E6D9D5] text-[#5E2347]'
+                      : 'bg-[#FAF7F5] border-[#E6D9D5] text-[#6E5863]'
+                  }`}
+                >
+                  {watermarkDraft.enabled ? 'Active' : 'Off'}
+                </span>
+              </div>
+
+              <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-[#F4ECE9] border border-[#E6D9D5]">
+                <ResilientImage
+                  src={products[0]?.images?.[0] || STUDIO_ASSETS.alanna1}
+                  alt="Store product watermark preview"
+                  className="w-full h-full object-cover select-none"
+                />
+                <WatermarkOverlay
+                  settings={watermarkDraft}
+                  studioName={contactSettings.studioName}
+                />
+              </div>
+
+              <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3.5 text-xs text-[#5A4651] space-y-1">
+                <p className="font-medium text-[#23141D]">Where this applies:</p>
+                <p>
+                  Shown on store catalog cards, featured nursery editions, full doll galleries,
+                  related editions, and zoomed lightbox previews.
+                </p>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -3126,9 +3328,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:col-span-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:col-span-2">
                   <div>
-                    <label className="block text-xs font-medium mb-1">Sale / Price (USD)</label>
+                    <label className="block text-xs font-medium mb-1">Price (USD)</label>
                     <input
                       type="number"
                       required
@@ -3136,42 +3338,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       max={50000}
                       step="0.01"
                       value={formData.price}
-                      onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) })}
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">
-                      Original Price (Optional)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={50000}
-                      step="0.01"
-                      placeholder="No discount"
-                      value={formData.compareAtPrice ?? ''}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (!raw) {
-                          setFormData({
-                            ...formData,
-                            compareAtPrice: undefined,
-                            discountPercent: undefined,
-                          });
-                          return;
-                        }
-                        const orig = Number(raw);
-                        const pct =
-                          orig > formData.price && formData.price > 0
-                            ? Math.min(90, Math.max(1, Math.round(((orig - formData.price) / orig) * 100)))
-                            : undefined;
+                      onChange={(e) =>
                         setFormData({
                           ...formData,
-                          compareAtPrice: orig,
-                          discountPercent: pct,
-                        });
-                      }}
+                          price: Number(e.target.value),
+                        })
+                      }
                       className="w-full px-3 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg tabular-nums"
                     />
                   </div>
@@ -3536,7 +3708,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="flex items-center justify-between pt-2 border-t border-[#E6D9D5]">
                 <div>
-                  <span className="text-xs font-medium text-[#23141D] block">Reseller API Service</span>
+                  <span className="text-xs font-medium text-[#23141D] block">Partner Storefront Feed</span>
                   <span className="text-[11px] text-[#6E5863]">
                     {selectedUser.apiAccessEnabled === true
                       ? 'Visible & enabled in collector profile'
@@ -3556,18 +3728,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       );
                       notify(
                         nextVal
-                          ? `Reseller API enabled for ${selectedUser.displayName}`
-                          : `Reseller API disabled for ${selectedUser.displayName}`
+                          ? `Partner storefront feed enabled for ${selectedUser.displayName}`
+                          : `Partner storefront feed disabled for ${selectedUser.displayName}`
                       );
                     } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Unable to toggle API.');
+                      notify(err instanceof Error ? err.message : 'Unable to toggle partner feed.');
                     } finally {
                       setTogglingApiUid(null);
                     }
                   }}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-[#E6D9D5] hover:bg-[#F4ECE9]"
                 >
-                  {selectedUser.apiAccessEnabled === true ? 'Disable API' : 'Enable API'}
+                  {selectedUser.apiAccessEnabled === true ? 'Disable Feed' : 'Enable Feed'}
                 </button>
               </div>
 
@@ -4094,7 +4266,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="text-xs text-[#5A4651]">
                 Feed:{' '}
                 <strong className="text-[#23141D]">
-                  {searchFeedSource === 'live-web' ? 'Live Online Doll Catalog' : 'Curated Nursery Backup'}
+                  {searchFeedSource === 'live-web' ? 'Live Online Doll Catalog' : 'Nursery Catalog Backup'}
                 </strong>
               </span>
             </div>

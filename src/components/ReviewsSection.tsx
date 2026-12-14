@@ -22,6 +22,7 @@ const SELECTABLE_REVIEW_COUNTRIES = Array.from(
 interface ReviewsSectionProps {
   mode: 'store' | 'product';
   product?: Product;
+  studioName?: string;
   reviews: Review[];
   currentUser: User | null;
   onGoToAuth: (mode?: 'login' | 'register') => void;
@@ -65,6 +66,7 @@ export const StarRatingRow: React.FC<{ rating: number; size?: 'sm' | 'md' }> = (
 export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   mode,
   product,
+  studioName = 'Willowbrook Nursery',
   reviews,
   currentUser,
   onGoToAuth,
@@ -152,7 +154,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
     const effectiveType: ReviewTargetType = isProductMode ? 'product' : 'store';
     const effectiveProductId = isProductMode && product ? product.id : '';
     const effectiveProductTitle =
-      isProductMode && product ? product.title : 'Willowbrook Atelier Store';
+      isProductMode && product ? product.title : `${studioName} Store`;
     const defaultTopic = isProductMode ? 'Product Quality & Realism' : 'Store Experience';
 
     setSubmitting(true);
@@ -207,7 +209,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
             <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#23141D]">
               {mode === 'product'
                 ? `Reviews for ${product?.title}`
-                : 'What collectors say about Willowbrook Atelier'}
+                : `What collectors say about ${studioName}`}
             </h2>
             <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#5A4651] pt-0.5">
               {stats.count > 0 ? (
@@ -285,7 +287,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
               <div>
                 <p className="text-xs font-medium text-[#9E7334]">
-                  {mode === 'product' ? `Rating Doll: ${product?.title}` : 'Rating Willowbrook Atelier Store'}
+                  {mode === 'product' ? `Rating Doll: ${product?.title}` : `Rating ${studioName} Store`}
                 </p>
                 <label className="block text-xs font-medium text-[#23141D] mt-1">
                   Your Star Rating ({hoverRating || rating} / 5)
@@ -370,7 +372,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                 placeholder={
                   mode === 'product'
                     ? 'Share your impressions of this doll’s complexion, rooting, weighting, and outfit...'
-                    : 'Share your experience shopping with Willowbrook Atelier, packaging, delivery, or concierge support...'
+                    : `Share your experience shopping with ${studioName}, packaging, delivery, or concierge support...`
                 }
                 className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
               />

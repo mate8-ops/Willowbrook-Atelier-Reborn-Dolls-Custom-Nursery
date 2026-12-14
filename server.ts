@@ -88,6 +88,7 @@ interface StoredIntegrationState {
   webhookToken: string;
   outboundWebhookUrl: string;
   lastTriggeredAt?: string;
+  studioName?: string;
 }
 
 interface PartnerKeyRecord {
@@ -136,6 +137,10 @@ function loadIntegrationsState(): StoredIntegrationState {
           webhookToken: String(parsed.webhookToken),
           outboundWebhookUrl: String(parsed.outboundWebhookUrl || ''),
           lastTriggeredAt: parsed.lastTriggeredAt,
+          studioName:
+            typeof parsed.studioName === 'string' && parsed.studioName.trim().length >= 2
+              ? parsed.studioName.trim().slice(0, 100)
+              : undefined,
         };
       }
     }
@@ -143,7 +148,7 @@ function loadIntegrationsState(): StoredIntegrationState {
     // Re-create clean state
   }
   const initial: StoredIntegrationState = {
-    webhookEnabled: false,
+    webhookEnabled: true,
     webhookToken: `wbhk_${crypto.randomBytes(20).toString('hex')}`,
     outboundWebhookUrl: '',
   };
@@ -153,6 +158,65 @@ function loadIntegrationsState(): StoredIntegrationState {
 
 function saveIntegrationsState(state: StoredIntegrationState): void {
   fs.writeFileSync(INTEGRATIONS_PATH, JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
+const DEFAULT_STUDIO_NAME = 'Willowbrook Nursery';
+let cachedStudioName: { value: string; fetchedAt: number } = {
+  value: '',
+  fetchedAt: 0,
+};
+
+function escapeHtmlMeta(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function applyStudioNameToHtml(html: string, studioName: string): string {
+  const safeTitle = escapeHtmlMeta(`${studioName} — Reborn Dolls & Custom Nursery`);
+  return html
+    .replace(/<title>[^<]*<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(
+      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:title" content="${safeTitle}" />`
+    );
+}
+
+async function resolveLiveStudioName(): Promise<string> {
+  const now = Date.now();
+  if (cachedStudioName.value && now - cachedStudioName.fetchedAt < 20_000) {
+    return cachedStudioName.value;
+  }
+
+  try {
+    const contactUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/settings/contact?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const resp = await fetch(contactUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (resp.ok) {
+      const json = (await resp.json()) as { fields?: Record<string, Record<string, unknown>> };
+      const fsStudioName = decodeFirestoreValue(json.fields?.studioName);
+      if (typeof fsStudioName === 'string' && fsStudioName.trim().length >= 2) {
+        const clean = fsStudioName.trim().slice(0, 100);
+        cachedStudioName = { value: clean, fetchedAt: now };
+        return clean;
+      }
+    }
+  } catch {
+    // Fall back to saved local integration state or default
+  }
+
+  const state = loadIntegrationsState();
+  const fallback = state.studioName || DEFAULT_STUDIO_NAME;
+  cachedStudioName = { value: fallback, fetchedAt: now };
+  return fallback;
 }
 
 function loadPartnerKeys(): Record<string, PartnerKeyRecord> {
@@ -220,71 +284,123 @@ function decodeFirestoreValue(field: Record<string, unknown> | undefined): unkno
   return undefined;
 }
 
+const SEED_FALLBACK_PATH = path.resolve(process.cwd(), 'src', 'data', 'seedCatalogFallback.json');
+
+function loadSeedCatalogFallback(originHost?: string): Array<Record<string, unknown>> {
+  try {
+    if (!fs.existsSync(SEED_FALLBACK_PATH)) return [];
+    const raw = JSON.parse(fs.readFileSync(SEED_FALLBACK_PATH, 'utf8')) as Array<Record<string, unknown>>;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item) => item && item.active !== false)
+      .map((item) => {
+        const imgs = Array.isArray(item.images) ? item.images : [];
+        const normalizedImages = imgs.map((img) =>
+          typeof img === 'string' && img.startsWith('/') && originHost ? `${originHost}${img}` : img
+        );
+        const price = Number(item.price || 0);
+        return {
+          id: String(item.id || ''),
+          title: String(item.title || ''),
+          sculptName: String(item.sculptName || ''),
+          sculptor: String(item.sculptor || ''),
+          category: String(item.category || ''),
+          price,
+          sizeInches: Number(item.sizeInches || 0),
+          weightLbs: Number(item.weightLbs || 0),
+          material: String(item.material || ''),
+          hairType: String(item.hairType || ''),
+          eyeColor: String(item.eyeColor || ''),
+          skinTone: String(item.skinTone || ''),
+          description: String(item.description || ''),
+          images: normalizedImages,
+          stock: Number(item.stock || 0),
+          editionType: String(item.editionType || ''),
+          featured: Boolean(item.featured),
+          includeCertificate: Boolean(item.includeCertificate),
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
 async function fetchPublicCatalogFromFirestore(originHost?: string): Promise<Array<Record<string, unknown>>> {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/products?pageSize=300`;
+  )}/databases/${encodeURIComponent(
+    firebaseConfig.firestoreDatabaseId
+  )}/documents:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
 
-  const resp = await fetch(url, { signal: AbortSignal.timeout(9000) });
-  if (!resp.ok) {
-    return [];
-  }
-  const data = (await resp.json()) as {
-    documents?: Array<{ name: string; fields?: Record<string, Record<string, unknown>> }>;
-  };
-  const docs = Array.isArray(data.documents) ? data.documents : [];
-  const items: Array<Record<string, unknown>> = [];
-
-  for (const d of docs) {
-    const id = d.name.split('/').pop() || '';
-    const f = d.fields || {};
-    const activeVal = decodeFirestoreValue(f.active);
-    if (activeVal === false) continue;
-
-    const rawImages = (decodeFirestoreValue(f.images) as string[]) || [];
-    const normalizedImages = rawImages.map((img) =>
-      typeof img === 'string' && img.startsWith('/') && originHost ? `${originHost}${img}` : img
-    );
-
-    const price = Number(decodeFirestoreValue(f.price) || 0);
-    const rawCompareAt = Number(decodeFirestoreValue(f.compareAtPrice) || 0);
-    const rawDiscountPct = Number(decodeFirestoreValue(f.discountPercent) || 0);
-    const hasDiscount = rawCompareAt > price && price > 0;
-    const computedDiscountPct = hasDiscount
-      ? rawDiscountPct > 0
-        ? Math.round(rawDiscountPct)
-        : Math.max(1, Math.round(((rawCompareAt - price) / rawCompareAt) * 100))
-      : 0;
-
-    items.push({
-      id,
-      title: decodeFirestoreValue(f.title) || '',
-      sculptName: decodeFirestoreValue(f.sculptName) || '',
-      sculptor: decodeFirestoreValue(f.sculptor) || '',
-      category: decodeFirestoreValue(f.category) || '',
-      price,
-      ...(hasDiscount
-        ? {
-            compareAtPrice: rawCompareAt,
-            discountPercent: computedDiscountPct,
-          }
-        : {}),
-      sizeInches: Number(decodeFirestoreValue(f.sizeInches) || 0),
-      weightLbs: Number(decodeFirestoreValue(f.weightLbs) || 0),
-      material: decodeFirestoreValue(f.material) || '',
-      hairType: decodeFirestoreValue(f.hairType) || '',
-      eyeColor: decodeFirestoreValue(f.eyeColor) || '',
-      skinTone: decodeFirestoreValue(f.skinTone) || '',
-      description: decodeFirestoreValue(f.description) || '',
-      images: normalizedImages,
-      stock: Number(decodeFirestoreValue(f.stock) || 0),
-      editionType: decodeFirestoreValue(f.editionType) || '',
-      featured: Boolean(decodeFirestoreValue(f.featured)),
-      includeCertificate: Boolean(decodeFirestoreValue(f.includeCertificate)),
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'products' }],
+          limit: 500,
+        },
+      }),
+      signal: AbortSignal.timeout(9000),
     });
-  }
 
-  return items;
+    if (!resp.ok) {
+      return loadSeedCatalogFallback(originHost);
+    }
+
+    const rows = (await resp.json()) as Array<{
+      document?: { name: string; fields?: Record<string, Record<string, unknown>> };
+    }>;
+    const docs = Array.isArray(rows) ? rows.map((r) => r.document).filter(Boolean) : [];
+    if (docs.length === 0) {
+      return loadSeedCatalogFallback(originHost);
+    }
+
+    const items: Array<Record<string, unknown>> = [];
+
+    for (const d of docs) {
+      if (!d) continue;
+      const id = d.name.split('/').pop() || '';
+      const f = d.fields || {};
+      const activeVal = decodeFirestoreValue(f.active);
+      if (activeVal === false) continue;
+
+      const rawImages = (decodeFirestoreValue(f.images) as string[]) || [];
+      const normalizedImages = rawImages.map((img) =>
+        typeof img === 'string' && img.startsWith('/') && originHost ? `${originHost}${img}` : img
+      );
+
+      const rawPrice = Number(decodeFirestoreValue(f.price) || 0);
+      const rawCompareAt = Number(decodeFirestoreValue(f.compareAtPrice) || 0);
+      const price = rawCompareAt > rawPrice && rawPrice > 0 ? rawCompareAt : rawPrice;
+
+      items.push({
+        id,
+        title: decodeFirestoreValue(f.title) || '',
+        sculptName: decodeFirestoreValue(f.sculptName) || '',
+        sculptor: decodeFirestoreValue(f.sculptor) || '',
+        category: decodeFirestoreValue(f.category) || '',
+        price,
+        sizeInches: Number(decodeFirestoreValue(f.sizeInches) || 0),
+        weightLbs: Number(decodeFirestoreValue(f.weightLbs) || 0),
+        material: decodeFirestoreValue(f.material) || '',
+        hairType: decodeFirestoreValue(f.hairType) || '',
+        eyeColor: decodeFirestoreValue(f.eyeColor) || '',
+        skinTone: decodeFirestoreValue(f.skinTone) || '',
+        description: decodeFirestoreValue(f.description) || '',
+        images: normalizedImages,
+        stock: Number(decodeFirestoreValue(f.stock) || 0),
+        editionType: decodeFirestoreValue(f.editionType) || '',
+        featured: Boolean(decodeFirestoreValue(f.featured)),
+        includeCertificate: Boolean(decodeFirestoreValue(f.includeCertificate)),
+      });
+    }
+
+    return items.length > 0 ? items : loadSeedCatalogFallback(originHost);
+  } catch {
+    return loadSeedCatalogFallback(originHost);
+  }
 }
 
 const ACCESSORY_DETECT_RE =
@@ -402,7 +518,7 @@ function mapRawToCandidate(raw: ShopifyProductRaw, idx: number): SearchedProduct
     KNOWN_SCULPTORS.find((name) => combined.toLowerCase().includes(name.toLowerCase())) ||
     (raw.vendor && raw.vendor.trim().length >= 2
       ? raw.vendor.trim().slice(0, 78)
-      : 'Atelier Nursery Studio');
+      : 'Willowbrook Nursery Studio');
 
   // Category inference
   let category: ProductCategory = 'Newborn & Infant';
@@ -502,7 +618,7 @@ function mapRawToCandidate(raw: ShopifyProductRaw, idx: number): SearchedProduct
     sourceHandle: handle,
     title: safeTitle,
     sculptName: safeSculpt,
-    sculptor: clampString(foundSculptor, 2, 78, 'Atelier Sculptor'),
+    sculptor: clampString(foundSculptor, 2, 78, 'Willowbrook Nursery Artist'),
     category,
     price: Math.min(50000, Math.max(1, Number(variantPrice.toFixed(2)))),
     sizeInches,
@@ -567,7 +683,7 @@ const OFFLINE_FALLBACK_POOL: Omit<SearchedProductCandidate, 'candidateId' | 'sel
     sourceHandle: 'offline-silicone-aurora-newborn',
     title: 'Aurora Full-Body Platinum Silicone',
     sculptName: 'Aurora 18" Solid Silicone',
-    sculptor: 'Atelier Heritage Masterworks',
+    sculptor: 'Willowbrook Heritage Masterworks',
     category: 'Full-Body Silicone',
     price: 1690.0,
     sizeInches: 18,
@@ -586,7 +702,7 @@ const OFFLINE_FALLBACK_POOL: Omit<SearchedProductCandidate, 'candidateId' | 'sel
   },
   {
     sourceHandle: 'offline-heirloom-knit-socks-set',
-    title: 'Atelier Knit Newborn Socks & Romper Outfit',
+    title: 'Heirloom Knit Newborn Socks & Romper Outfit',
     sculptName: 'Wardrobe Fit (17"-20" Newborn)',
     sculptor: 'Adora Nursery',
     category: 'Clothing & Accessories',
@@ -744,6 +860,7 @@ async function startServer() {
       const body = (req.body || {}) as {
         webhookEnabled?: unknown;
         rotateToken?: unknown;
+        rotateSecret?: unknown;
         outboundWebhookUrl?: unknown;
         testOutbound?: unknown;
       };
@@ -752,7 +869,7 @@ async function startServer() {
       if (typeof body.webhookEnabled === 'boolean') {
         state.webhookEnabled = body.webhookEnabled;
       }
-      if (body.rotateToken === true) {
+      if (body.rotateToken === true || body.rotateSecret === true) {
         state.webhookToken = `wbhk_${crypto.randomBytes(20).toString('hex')}`;
       }
       if (typeof body.outboundWebhookUrl === 'string') {
@@ -773,7 +890,10 @@ async function startServer() {
           return;
         }
         const origin = resolveRequestOrigin(req);
-        const catalog = await fetchPublicCatalogFromFirestore(origin);
+        const [catalog, studioName] = await Promise.all([
+          fetchPublicCatalogFromFirestore(origin),
+          resolveLiveStudioName(),
+        ]);
         const pushResp = await fetch(safeUrl, {
           method: 'POST',
           headers: {
@@ -782,7 +902,7 @@ async function startServer() {
           },
           body: JSON.stringify({
             event: 'catalog.sync',
-            studio: 'Willowbrook Atelier',
+            studio: studioName,
             timestamp: new Date().toISOString(),
             count: catalog.length,
             products: catalog.slice(0, 50),
@@ -812,6 +932,20 @@ async function startServer() {
       console.error('Integrations update failed:', err);
       res.status(500).json({ error: 'Unable to update webhook configuration.' });
     }
+  });
+
+  app.post('/api/admin/brand', verifyAdminRequest, (req: Request, res: Response) => {
+    const body = (req.body || {}) as { studioName?: unknown };
+    const studioName = typeof body.studioName === 'string' ? body.studioName.trim() : '';
+    if (studioName.length < 2 || studioName.length > 100) {
+      res.status(400).json({ error: 'Website name must be between 2 and 100 characters.' });
+      return;
+    }
+    const state = loadIntegrationsState();
+    state.studioName = studioName;
+    saveIntegrationsState(state);
+    cachedStudioName = { value: studioName, fetchedAt: Date.now() };
+    res.json({ ok: true, studioName });
   });
 
   app.post('/api/admin/partner-access', verifyAdminRequest, (req: Request, res: Response) => {
@@ -844,9 +978,43 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // Public Website Webhook Product Feed (Admin Enable/Disable Enforced)
+  // Public Website Webhook Product Feed (Admin Enable/Disable + External CORS)
   // ---------------------------------------------------------------------------
+  function applyExternalFeedCors(req: Request, res: Response): void {
+    const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!rawOrigin) return;
+    try {
+      const parsed = new URL(rawOrigin);
+      const isHttps = parsed.protocol === 'https:';
+      const isLocal =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (isHttps || isLocal) {
+        res.setHeader('Access-Control-Allow-Origin', parsed.origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-API-Key, X-Atelier-Webhook-Token'
+        );
+      }
+    } catch {
+      // Ignore invalid origin headers
+    }
+  }
+
+  app.options('/api/webhook/products', (req: Request, res: Response) => {
+    applyExternalFeedCors(req, res);
+    res.status(204).end();
+  });
+
+  app.options('/api/v1/reseller/*', (req: Request, res: Response) => {
+    applyExternalFeedCors(req, res);
+    res.status(204).end();
+  });
+
   app.get('/api/webhook/products', async (req: Request, res: Response) => {
+    applyExternalFeedCors(req, res);
     const state = loadIntegrationsState();
     if (!state.webhookEnabled) {
       res.status(403).json({ error: 'Website product webhook is currently disabled by studio admin.' });
@@ -865,12 +1033,15 @@ async function startServer() {
     }
 
     const origin = resolveRequestOrigin(req);
-    const catalog = await fetchPublicCatalogFromFirestore(origin);
+    const [catalog, studioName] = await Promise.all([
+      fetchPublicCatalogFromFirestore(origin),
+      resolveLiveStudioName(),
+    ]);
     state.lastTriggeredAt = new Date().toISOString();
     saveIntegrationsState(state);
 
     res.json({
-      studio: 'Willowbrook Atelier',
+      studio: studioName,
       generatedAt: state.lastTriggeredAt,
       count: catalog.length,
       products: catalog,
@@ -972,15 +1143,21 @@ async function startServer() {
     next();
   }
 
-  app.get('/api/v1/reseller/catalog', authenticatePartnerKey, async (req: Request, res: Response) => {
+  app.get('/api/v1/reseller/catalog', (req: Request, res: Response, next: NextFunction) => {
+    applyExternalFeedCors(req, res);
+    next();
+  }, authenticatePartnerKey, async (req: Request, res: Response) => {
     const origin = resolveRequestOrigin(req);
-    const all = await fetchPublicCatalogFromFirestore(origin);
+    const [all, studioName] = await Promise.all([
+      fetchPublicCatalogFromFirestore(origin),
+      resolveLiveStudioName(),
+    ]);
     const categoryQuery = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
     const filtered = categoryQuery
       ? all.filter((p) => String(p.category || '').toLowerCase() === categoryQuery)
       : all;
     res.json({
-      service: 'Willowbrook Atelier Reseller API v1',
+      service: `${studioName} Reseller API v1`,
       partner: (res.locals.partner as PartnerKeyRecord).displayName,
       currency: 'USD',
       count: filtered.length,
@@ -988,7 +1165,10 @@ async function startServer() {
     });
   });
 
-  app.post('/api/v1/reseller/orders', authenticatePartnerKey, async (req: Request, res: Response) => {
+  app.post('/api/v1/reseller/orders', (req: Request, res: Response, next: NextFunction) => {
+    applyExternalFeedCors(req, res);
+    next();
+  }, authenticatePartnerKey, async (req: Request, res: Response) => {
     const partner = res.locals.partner as PartnerKeyRecord;
     const body = (req.body || {}) as {
       externalOrderRef?: unknown;
@@ -1057,7 +1237,9 @@ async function startServer() {
       }
 
       const resendKey = process.env.RESEND_API_KEY;
-      const fromAddress = process.env.RESEND_FROM_EMAIL || 'Willowbrook Atelier <onboarding@resend.dev>';
+      const studioName = await resolveLiveStudioName();
+      const safeSenderName = studioName.replace(/[<>"]/g, '').trim() || DEFAULT_STUDIO_NAME;
+      const fromAddress = process.env.RESEND_FROM_EMAIL || `${safeSenderName} <onboarding@resend.dev>`;
 
       if (resendKey && resendKey.startsWith('re_')) {
         const sendResp = await fetch('https://api.resend.com/emails', {
@@ -1292,7 +1474,9 @@ async function startServer() {
       try {
         const indexPath = path.resolve(process.cwd(), 'index.html');
         const template = fs.readFileSync(indexPath, 'utf8');
-        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const studioName = await resolveLiveStudioName();
+        const brandedTemplate = applyStudioNameToHtml(template, studioName);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, brandedTemplate);
         res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
       } catch (err) {
         next(err);
@@ -1301,8 +1485,10 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.use('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+    app.use('*', async (_req: Request, res: Response) => {
+      const distIndex = fs.readFileSync(path.resolve(distDir, 'index.html'), 'utf8');
+      const studioName = await resolveLiveStudioName();
+      res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStudioNameToHtml(distIndex, studioName));
     });
   }
 

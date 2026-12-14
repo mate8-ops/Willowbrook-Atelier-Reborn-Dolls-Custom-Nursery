@@ -1,12 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Expand,
   Globe2,
+  Images,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AdoptionRecord } from '../types';
@@ -30,6 +35,14 @@ const CATEGORY_FILTERS = [
   'Custom Commission',
 ] as const;
 
+const SAMPLE_LABELS = ['Studio Portrait', 'Sculpt & Complexion', 'Heirloom Detail'];
+
+function getRecordSamples(rec: AdoptionRecord): string[] {
+  const candidates = Array.isArray(rec.sampleImages) ? rec.sampleImages.filter(Boolean) : [];
+  if (candidates.length > 0) return candidates;
+  return rec.image ? [rec.image] : [];
+}
+
 export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
   records,
   onBack,
@@ -38,6 +51,36 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All Adoptions');
+  const [selectedSampleByRecord, setSelectedSampleByRecord] = useState<Record<string, number>>({});
+  const [modalState, setModalState] = useState<{
+    record: AdoptionRecord;
+    sampleIndex: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!modalState) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModalState(null);
+      } else if (e.key === 'ArrowLeft') {
+        const total = getRecordSamples(modalState.record).length;
+        if (total > 1) {
+          setModalState((prev) =>
+            prev ? { ...prev, sampleIndex: (prev.sampleIndex - 1 + total) % total } : null
+          );
+        }
+      } else if (e.key === 'ArrowRight') {
+        const total = getRecordSamples(modalState.record).length;
+        if (total > 1) {
+          setModalState((prev) =>
+            prev ? { ...prev, sampleIndex: (prev.sampleIndex + 1) % total } : null
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [modalState]);
 
   const sortedRecords = useMemo(() => {
     return [...records].sort((a, b) => {
@@ -68,6 +111,10 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
 
   const uniqueCountriesCount = useMemo(() => {
     return new Set(records.map((r) => r.country).filter(Boolean)).size;
+  }, [records]);
+
+  const totalSamplePhotosCount = useMemo(() => {
+    return records.reduce((acc, rec) => acc + getRecordSamples(rec).length, 0);
   }, [records]);
 
   return (
@@ -116,14 +163,15 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="space-y-2 max-w-2xl">
               <p className="text-xs font-medium uppercase tracking-widest text-[#9E7334]">
-                Signed Provenance &amp; Nursery Ledger
+                Signed Provenance &amp; Dedicated Studio Samples
               </p>
               <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold text-[#23141D] leading-tight">
-                Adopted Dolls History &amp; Registry
+                Adopted Dolls History &amp; Samples
               </h1>
               <p className="text-sm sm:text-base text-[#4A3842] leading-relaxed">
-                A timestamped archive of finished reborn newborns, silicone babies, toddlers, and
-                bespoke studio commissions welcomed into collector nurseries around the world.
+                A timestamped archive of finished reborn newborns, platinum silicone babies,
+                toddlers, and custom studio commissions—complete with private nursery sample angles
+                captured exclusively prior to collector dispatch.
               </p>
             </div>
 
@@ -132,19 +180,19 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
                 <p className="font-display text-2xl font-semibold text-[#5E2347] tabular-nums">
                   {records.length}
                 </p>
-                <p className="text-[11px] text-[#6E5863]">Logged Adoptions</p>
+                <p className="text-[11px] text-[#6E5863]">Adopted Dolls</p>
+              </div>
+              <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl px-4 py-3 text-center">
+                <p className="font-display text-2xl font-semibold text-[#5E2347] tabular-nums">
+                  {totalSamplePhotosCount}
+                </p>
+                <p className="text-[11px] text-[#6E5863]">Studio Samples</p>
               </div>
               <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl px-4 py-3 text-center">
                 <p className="font-display text-2xl font-semibold text-[#5E2347] tabular-nums">
                   {uniqueCountriesCount}
                 </p>
                 <p className="text-[11px] text-[#6E5863]">Countries</p>
-              </div>
-              <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl px-4 py-3 text-center">
-                <p className="font-display text-2xl font-semibold text-[#5E2347] tabular-nums">
-                  100%
-                </p>
-                <p className="text-[11px] text-[#6E5863]">COA Signed</p>
               </div>
             </div>
           </div>
@@ -195,6 +243,11 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredRecords.map((rec) => {
+              const samples = getRecordSamples(rec);
+              const rawIdx = selectedSampleByRecord[rec.id] ?? 0;
+              const activeSampleIndex = rawIdx < samples.length ? rawIdx : 0;
+              const activeSampleSrc = samples[activeSampleIndex] || rec.image;
+
               const parsedDate = new Date(rec.adoptedAtIso);
               const validDate = !Number.isNaN(parsedDate.getTime());
               const dateOnly = validDate
@@ -217,17 +270,40 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
                   key={rec.id}
                   className="card-shine bg-white border border-[#E6D9D5] rounded-2xl overflow-hidden flex flex-col shadow-xs"
                 >
-                  <div className="relative h-60 bg-[#F4ECE9] overflow-hidden">
-                    <ResilientImage
-                      src={rec.image}
-                      alt={rec.dollTitle}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-white/95 backdrop-blur-xs border border-[#E6D9D5] text-[10px] font-mono font-semibold text-[#5E2347] inline-flex items-center gap-1">
+                  {/* Primary Sample Preview */}
+                  <div className="relative aspect-4/3 bg-[#F4ECE9] overflow-hidden group">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalState({ record: rec, sampleIndex: activeSampleIndex })
+                      }
+                      aria-label={`Inspect studio samples for ${rec.dollTitle}`}
+                      className="block w-full h-full text-left cursor-zoom-in"
+                    >
+                      <ResilientImage
+                        src={activeSampleSrc}
+                        alt={`${rec.dollTitle} — ${SAMPLE_LABELS[activeSampleIndex] || `Sample ${activeSampleIndex + 1}`}`}
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                      />
+                    </button>
+
+                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-white/95 backdrop-blur-xs border border-[#E6D9D5] text-[10px] font-mono font-semibold text-[#5E2347] inline-flex items-center gap-1 pointer-events-none">
                       <Award className="w-3 h-3 text-[#B88B4A]" />
                       {rec.coaNumber}
                     </div>
-                    <div className="absolute bottom-3 left-3 right-3 px-3 py-1.5 rounded-lg bg-[#23141D]/80 backdrop-blur-xs text-white text-[11px] flex items-center justify-between gap-2">
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalState({ record: rec, sampleIndex: activeSampleIndex })
+                      }
+                      className="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-white/95 backdrop-blur-xs border border-[#E6D9D5] text-[10px] font-medium text-[#23141D] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] transition-colors inline-flex items-center gap-1"
+                    >
+                      <Expand className="w-3 h-3" />
+                      View Samples
+                    </button>
+
+                    <div className="absolute bottom-3 left-3 right-3 px-3 py-1.5 rounded-lg bg-[#23141D]/80 backdrop-blur-xs text-white text-[11px] flex items-center justify-between gap-2 pointer-events-none">
                       <span className="inline-flex items-center gap-1 truncate">
                         <Calendar className="w-3 h-3 text-[#E7C896] shrink-0" />
                         {dateOnly}
@@ -241,14 +317,58 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
                     </div>
                   </div>
 
+                  {/* Interactive Per-Doll Sample Switcher Strip */}
+                  {samples.length > 1 && (
+                    <div className="px-4 pt-3 pb-1 flex items-center justify-between gap-2 border-b border-[#F2E9E6] bg-[#FAF7F5]/60">
+                      <div className="flex items-center gap-2">
+                        {samples.map((sampleUrl, idx) => {
+                          const isSelected = idx === activeSampleIndex;
+                          return (
+                            <button
+                              key={`${rec.id}-sample-${idx}`}
+                              type="button"
+                              onClick={() =>
+                                setSelectedSampleByRecord((prev) => ({
+                                  ...prev,
+                                  [rec.id]: idx,
+                                }))
+                              }
+                              aria-label={`Select sample ${idx + 1} for ${rec.dollTitle}`}
+                              aria-pressed={isSelected}
+                              className={`relative w-14 h-11 rounded-lg overflow-hidden border-2 transition-all ${
+                                isSelected
+                                  ? 'border-[#5E2347] ring-1 ring-[#5E2347]/30'
+                                  : 'border-[#E6D9D5] opacity-75 hover:opacity-100 hover:border-[#B88B4A]'
+                              }`}
+                            >
+                              <ResilientImage
+                                src={sampleUrl}
+                                alt={`${rec.dollTitle} sample thumbnail ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[10px] font-medium text-[#6E5863] inline-flex items-center gap-1 tabular-nums">
+                        <Images className="w-3 h-3 text-[#9E7334]" />
+                        {activeSampleIndex + 1}/{samples.length}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Metadata & Provenance Body */}
                   <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium uppercase tracking-wider text-[#9E7334]">
+                      <p className="text-[11px] font-medium text-[#6E5863]">
+                        <span className="uppercase tracking-wider text-[#9E7334]">
                           {rec.category}
                         </span>
-                        <span className="text-[#6E5863]">{rec.editionType}</span>
-                      </div>
+                        <span aria-hidden="true" className="mx-1.5 text-[#C7B6BC]">
+                          ·
+                        </span>
+                        <span>{rec.editionType}</span>
+                      </p>
                       <h2 className="font-display text-xl font-semibold text-[#23141D] leading-snug">
                         {rec.dollTitle}
                       </h2>
@@ -282,6 +402,198 @@ export const AdoptionRegistryPage: React.FC<AdoptionRegistryPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Adopted Doll Sample Inspector Modal */}
+      {modalState && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adopted-sample-modal-title"
+          className="fixed inset-0 z-50 bg-[#23141D]/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setModalState(null)}
+        >
+          <div
+            className="bg-white border border-[#E6D9D5] rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl grid grid-cols-1 lg:grid-cols-12"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Large Sample Frame */}
+            <div className="lg:col-span-7 bg-[#FAF7F5] p-4 sm:p-5 flex flex-col gap-3 border-b lg:border-b-0 lg:border-r border-[#E6D9D5]">
+              {(() => {
+                const samples = getRecordSamples(modalState.record);
+                const idx =
+                  modalState.sampleIndex < samples.length ? modalState.sampleIndex : 0;
+                const currentImg = samples[idx] || modalState.record.image;
+                return (
+                  <>
+                    <div className="relative aspect-4/3 rounded-xl overflow-hidden bg-[#F4ECE9] border border-[#E6D9D5]">
+                      <ResilientImage
+                        src={currentImg}
+                        alt={`${modalState.record.dollTitle} sample ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      {samples.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalState((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      sampleIndex: (idx - 1 + samples.length) % samples.length,
+                                    }
+                                  : null
+                              )
+                            }
+                            aria-label="Previous sample photo"
+                            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white flex items-center justify-center transition-colors"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalState((prev) =>
+                                prev
+                                  ? { ...prev, sampleIndex: (idx + 1) % samples.length }
+                                  : null
+                              )
+                            }
+                            aria-label="Next sample photo"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white flex items-center justify-center transition-colors"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        {samples.map((sUrl, sIdx) => (
+                          <button
+                            key={`modal-thumb-${sIdx}`}
+                            type="button"
+                            onClick={() =>
+                              setModalState((prev) =>
+                                prev ? { ...prev, sampleIndex: sIdx } : null
+                              )
+                            }
+                            aria-label={`View sample ${sIdx + 1}`}
+                            className={`w-16 h-12 rounded-lg overflow-hidden border-2 transition-all ${
+                              sIdx === idx
+                                ? 'border-[#5E2347]'
+                                : 'border-[#E6D9D5] opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            <ResilientImage
+                              src={sUrl}
+                              alt={`${modalState.record.dollTitle} sample angle ${sIdx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-medium text-[#6E5863] tabular-nums">
+                        {SAMPLE_LABELS[idx] || `Sample ${idx + 1}`} ({idx + 1} of {samples.length})
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Metadata Details Column */}
+            <div className="lg:col-span-5 p-5 sm:p-6 flex flex-col justify-between gap-5">
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FAF7F5] border border-[#E6D9D5] text-[11px] font-mono font-semibold text-[#5E2347]">
+                    <Award className="w-3.5 h-3.5 text-[#B88B4A]" />
+                    {modalState.record.coaNumber}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalState(null)}
+                    aria-label="Close sample gallery"
+                    className="w-8 h-8 rounded-lg border border-[#E6D9D5] text-[#4A3842] hover:bg-[#FAF7F5] flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#6E5863]">
+                    <span className="uppercase tracking-wider text-[#9E7334]">
+                      {modalState.record.category}
+                    </span>
+                    <span aria-hidden="true" className="mx-1.5 text-[#C7B6BC]">
+                      ·
+                    </span>
+                    <span>{modalState.record.editionType}</span>
+                  </p>
+                  <h2
+                    id="adopted-sample-modal-title"
+                    className="font-display text-2xl font-semibold text-[#23141D] leading-snug"
+                  >
+                    {modalState.record.dollTitle}
+                  </h2>
+                  <p className="text-xs text-[#6E5863]">
+                    Sculpt:{' '}
+                    <strong className="text-[#23141D]">{modalState.record.sculptName}</strong> ·
+                    Artist: {modalState.record.artist}
+                  </p>
+                </div>
+
+                <p className="text-sm text-[#4A3842] leading-relaxed">
+                  {modalState.record.storyNote}
+                </p>
+
+                <dl className="pt-3 border-t border-[#E6D9D5] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#6E5863]">Collector</dt>
+                    <dd className="font-semibold text-[#23141D]">
+                      {modalState.record.collectorName}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#6E5863]">Destination</dt>
+                    <dd className="font-medium text-[#5E2347] inline-flex items-center gap-1">
+                      <Globe2 className="w-3.5 h-3.5" />
+                      {modalState.record.country}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#6E5863]">Recorded Timestamp</dt>
+                    <dd className="text-[#4A3842] tabular-nums">
+                      {modalState.record.adoptedAtLabel}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="pt-4 border-t border-[#E6D9D5] flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalState(null);
+                    onOpenCustomStudio();
+                  }}
+                  className="btn-shine flex-1 py-2.5 px-4 rounded-xl text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] transition-colors"
+                >
+                  Commission Similar Sculpt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalState(null)}
+                  className="py-2.5 px-4 rounded-xl text-xs font-medium border border-[#E6D9D5] text-[#4A3842] hover:bg-[#FAF7F5] transition-colors"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };
