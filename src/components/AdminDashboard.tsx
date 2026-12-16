@@ -29,8 +29,12 @@ import {
   Send,
   Power,
   Stamp,
+  Award,
+  Receipt,
+  Newspaper,
 } from 'lucide-react';
 import {
+  AdoptionRecord,
   ContactSettings,
   DispatchedEmail,
   EditionType,
@@ -38,6 +42,7 @@ import {
   EmailEventType,
   GeneratedReviewDraft,
   IntegrationSettings,
+  NewsletterSubscriber,
   Order,
   OrderStatus,
   Product,
@@ -61,6 +66,11 @@ import {
   generateBatchReviews,
 } from '../data/reviewTemplates';
 import { DEFAULT_EMAIL_DESIGN, buildBrandedEmailHtml } from '../utils/emailTemplates';
+import {
+  buildReceiptFromOrder,
+  buildReceiptFromProduct,
+  buildReceiptSummaryHtml,
+} from '../utils/receiptHelpers';
 import { ResilientImage } from './ResilientImage';
 import { StarRatingRow } from './ReviewsSection';
 import {
@@ -69,6 +79,15 @@ import {
   WatermarkOverlay,
   normalizeWatermarkSettings,
 } from './WatermarkOverlay';
+import {
+  CERTIFICATE_LANGUAGES,
+  CertificateLanguage,
+  CertificateStudio,
+  EmailCertificatePayload,
+  deriveStoreCertificatePrefix,
+  formatLocalizedCertificateDate,
+  renderCertificateToDataUrl,
+} from './CertificateStudio';
 
 interface AdminDashboardProps {
   products: Product[];
@@ -133,8 +152,26 @@ interface AdminDashboardProps {
   onSaveEmailDesign: (
     design: Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
   ) => Promise<void>;
+  adoptionHistory: AdoptionRecord[];
+  newsletterSubscribers: NewsletterSubscriber[];
+  onOpenReceipt: (order: Order) => void;
+  onSendBulkAdminEmail: (payload: {
+    eventType: EmailEventType;
+    recipients: Array<{ email: string; name: string; userId: string }>;
+    subject: string;
+    previewText: string;
+    htmlBody: string;
+    fromName: string;
+    fromEmail: string;
+    replyTo?: string;
+    attachments?: Array<{ filename: string; contentBase64: string }>;
+  }) => Promise<{ sentCount: number; provider: string; senderAddress: string }>;
+  onDeleteNewsletterSubscriber: (subscriberId: string) => Promise<void>;
+  onToggleNewsletterSubscriber: (subscriber: NewsletterSubscriber) => Promise<void>;
   watermarkSettings: WatermarkConfig;
   onSaveWatermarkSettings: (settings: WatermarkConfig) => Promise<void>;
+  adminSignatureDataUrl?: string;
+  onAdminSignatureChange?: (dataUrl: string) => void;
   getIdToken: () => Promise<string>;
   onExitAdmin: () => void;
 }
@@ -219,8 +256,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeleteReviewAdmin,
   onApproveSearchedProducts,
   onSaveEmailDesign,
+  adoptionHistory,
+  newsletterSubscribers,
+  onOpenReceipt,
+  onSendBulkAdminEmail,
+  onDeleteNewsletterSubscriber,
+  onToggleNewsletterSubscriber,
   watermarkSettings,
   onSaveWatermarkSettings,
+  adminSignatureDataUrl,
+  onAdminSignatureChange,
   getIdToken,
   onExitAdmin,
 }) => {
@@ -233,9 +278,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'emails'
     | 'integrations'
     | 'watermark'
+    | 'certificates'
     | 'contact'
     | 'settings'
   >('products');
+  const [prefillCertificateOrder, setPrefillCertificateOrder] = useState<Order | null>(null);
   const [togglingGoogleAuth, setTogglingGoogleAuth] = useState(false);
   const [adminCurrentPassword, setAdminCurrentPassword] = useState('');
   const [adminNewPassword, setAdminNewPassword] = useState('');
@@ -316,16 +363,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editRevComment, setEditRevComment] = useState('');
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
-  // Branded Email Studio & Outbox State
+  // Branded Email Studio, Composer & Outbox State
   const [emailDesignDraft, setEmailDesignDraft] = useState<
     Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
-  >(emailDesign || DEFAULT_EMAIL_DESIGN);
+  >({
+    ...DEFAULT_EMAIL_DESIGN,
+    ...(emailDesign || {}),
+  });
   const [savingEmailDesign, setSavingEmailDesign] = useState(false);
   const [previewEventType, setPreviewEventType] = useState<EmailEventType>('adopt-doll');
   const [inspectedOutboxEmail, setInspectedOutboxEmail] = useState<DispatchedEmail | null>(null);
 
+  // Admin Multi-Recipient Email, COA/Receipt & Newsletter Composer State
+  const [composerMode, setComposerMode] = useState<
+    'certificate-receipt' | 'external-message' | 'newsletter'
+  >('certificate-receipt');
+  const [selectedRecipientUids, setSelectedRecipientUids] = useState<string[]>([]);
+  const [userRecipientSearch, setUserRecipientSearch] = useState('');
+  const [includeNewsletterSubs, setIncludeNewsletterSubs] = useState(false);
+  const [externalEmailsInput, setExternalEmailsInput] = useState('');
+  const [composerOrderId, setComposerOrderId] = useState('');
+  const [composerProductIds, setComposerProductIds] = useState<string[]>(() =>
+    products[0] ? [products[0].id] : []
+  );
+  const [composerIncludeCoa, setComposerIncludeCoa] = useState(true);
+  const [composerCoaLanguage, setComposerCoaLanguage] = useState<CertificateLanguage>('en');
+  const [composerIncludeReceipt, setComposerIncludeReceipt] = useState(true);
+  const [composerSubject, setComposerSubject] = useState('');
+  const [composerMessage, setComposerMessage] = useState('');
+  const [composerNewsletterHeadline, setComposerNewsletterHeadline] = useState(
+    'New Nursery Arrivals & Limited Editions Now Open'
+  );
+  const [composerHandedOffCoa, setComposerHandedOffCoa] =
+    useState<EmailCertificatePayload | null>(null);
+  const [sendingBulkEmail, setSendingBulkEmail] = useState(false);
+  const [bulkSendFeedback, setBulkSendFeedback] = useState('');
+
   useEffect(() => {
-    setEmailDesignDraft(emailDesign);
+    setEmailDesignDraft({
+      ...DEFAULT_EMAIL_DESIGN,
+      ...(emailDesign || {}),
+    });
   }, [emailDesign]);
 
   // Store Watermark Studio State
@@ -441,31 +519,262 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const previewEmailTemplate = useMemo(
-    () =>
-      buildBrandedEmailHtml({
-        eventType: previewEventType,
-        recipientName: 'Clara Bennett',
+  const siteOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+
+  const parsedExternalEmails = useMemo(() => {
+    const tokens = externalEmailsInput
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+    return Array.from(new Set(tokens));
+  }, [externalEmailsInput]);
+
+  const activeSubscribers = useMemo(
+    () => newsletterSubscribers.filter((s) => s.status === 'subscribed'),
+    [newsletterSubscribers]
+  );
+
+  const combinedComposerRecipients = useMemo(() => {
+    const byEmail = new Map<string, { email: string; name: string; userId: string }>();
+    selectedRecipientUids.forEach((uid) => {
+      const u = users.find((x) => x.uid === uid);
+      if (u?.email) {
+        byEmail.set(u.email.toLowerCase(), {
+          email: u.email.toLowerCase(),
+          name: u.displayName || 'Collector',
+          userId: u.uid,
+        });
+      }
+    });
+    if (includeNewsletterSubs) {
+      activeSubscribers.forEach((sub) => {
+        const key = sub.email.toLowerCase();
+        if (!byEmail.has(key)) {
+          byEmail.set(key, {
+            email: key,
+            name: sub.name || 'Subscriber',
+            userId: 'newsletter',
+          });
+        }
+      });
+    }
+    parsedExternalEmails.forEach((email) => {
+      if (!byEmail.has(email)) {
+        const matchedUser = users.find((u) => u.email.toLowerCase() === email);
+        byEmail.set(email, {
+          email,
+          name: matchedUser?.displayName || email.split('@')[0] || 'Collector',
+          userId: matchedUser?.uid || 'external',
+        });
+      }
+    });
+    return Array.from(byEmail.values());
+  }, [selectedRecipientUids, users, includeNewsletterSubs, activeSubscribers, parsedExternalEmails]);
+
+  const composerSelectedProducts = useMemo(
+    () => products.filter((p) => composerProductIds.includes(p.id)),
+    [products, composerProductIds]
+  );
+
+  const composerSelectedOrder = useMemo(
+    () => orders.find((o) => o.id === composerOrderId) || null,
+    [orders, composerOrderId]
+  );
+
+  const composerEmailPreview = useMemo(() => {
+    const primaryProduct = composerSelectedProducts[0] || products[0];
+    const leadRecipient = combinedComposerRecipients[0]?.name || 'Collector';
+    const cleanOrigin = siteOrigin.replace(/\/$/, '');
+    const toEmailProductImage = (p?: Product | null): string => {
+      const raw = String(p?.images?.[0] || '').trim();
+      if (!raw) return '';
+      if (raw.startsWith('data:image/') && raw.length > 2500 && p?.id) {
+        return `${cleanOrigin}/api/public/product-image/${encodeURIComponent(p.id)}`;
+      }
+      return raw;
+    };
+
+    let receiptHtmlBlock = '';
+    if (composerIncludeReceipt && (composerSelectedOrder || primaryProduct)) {
+      const signerLabel = adminSignatureDataUrl
+        ? `${contactSettings.studioName} Authorized Representative`
+        : undefined;
+      const receiptData = composerSelectedOrder
+        ? buildReceiptFromOrder(
+            composerSelectedOrder,
+            products,
+            composerHandedOffCoa?.serialNumber,
+            contactSettings.studioName,
+            adminSignatureDataUrl || undefined,
+            signerLabel
+          )
+        : buildReceiptFromProduct(primaryProduct, {
+            customerName: leadRecipient,
+            customerEmail: combinedComposerRecipients[0]?.email || contactSettings.email,
+            certificateNumber: composerHandedOffCoa?.serialNumber,
+            studioName: contactSettings.studioName,
+            signatureDataUrl: adminSignatureDataUrl || undefined,
+            signedByLabel: signerLabel,
+          });
+      receiptHtmlBlock = buildReceiptSummaryHtml(receiptData, siteOrigin);
+    }
+
+    const productLinkUrl =
+      primaryProduct && cleanOrigin
+        ? `${cleanOrigin}/?product=${encodeURIComponent(primaryProduct.id)}`
+        : undefined;
+
+    if (composerMode === 'newsletter') {
+      const featured = (composerSelectedProducts.length > 0
+        ? composerSelectedProducts
+        : products.slice(0, 4)
+      )
+        .slice(0, 6)
+        .map((p) => ({
+          id: p.id,
+          title: p.title,
+          price: formatCurrency(p.price),
+          subtitle: `${p.sizeInches}" · ${p.category}`,
+          url: `${cleanOrigin}/?product=${encodeURIComponent(p.id)}`,
+          imageUrl: toEmailProductImage(p),
+        }));
+      return buildBrandedEmailHtml({
+        eventType: 'newsletter',
+        recipientName: leadRecipient,
         design: emailDesignDraft,
         studioName: contactSettings.studioName,
         contactEmail: contactSettings.email,
-        itemTitle: 'Lelou Masterwork Reborn — Artist Edition',
-        itemPrice: '$3,850.00',
-        itemSubtitle: '21" · Solid Platinum Silicone',
-        orderNumber: 'WB-4829',
-        totalAmount: '$3,272.50',
-        shippingAddress: 'Portland, OR, United States',
-        itemLines: [
-          '1× Lelou Masterwork Reborn — Artist Edition ($3,850.00)',
-          '1× Heirloom Knit Bonnet & Socks Set ($64.00)',
-        ],
-        customSpecsSummary: [
-          'Lavinia Toddler Kit · 26" · 6.5 lbs',
-          'Fair Rosy Mottled · Micro-Rooted Chestnut Mohair',
-        ],
-      }),
-    [previewEventType, emailDesignDraft, contactSettings]
-  );
+        siteOrigin: cleanOrigin,
+        customSubject: composerSubject.trim() || composerNewsletterHeadline.trim(),
+        newsletterHeadline: composerNewsletterHeadline,
+        newsletterSummary: composerMessage,
+        featuredDolls: featured,
+      });
+    }
+
+    if (composerMode === 'external-message') {
+      const featured = composerSelectedProducts.slice(0, 6).map((p) => ({
+        id: p.id,
+        title: p.title,
+        price: formatCurrency(p.price),
+        subtitle: `${p.sizeInches}" · ${p.weightLbs} lbs · ${p.category}`,
+        url: `${cleanOrigin}/?product=${encodeURIComponent(p.id)}`,
+        imageUrl: toEmailProductImage(p),
+      }));
+      return buildBrandedEmailHtml({
+        eventType: 'external-message',
+        recipientName: leadRecipient,
+        design: emailDesignDraft,
+        studioName: contactSettings.studioName,
+        contactEmail: contactSettings.email,
+        siteOrigin: cleanOrigin,
+        customSubject: composerSubject,
+        customMessage: composerMessage,
+        itemTitle: primaryProduct?.title,
+        itemSubtitle: primaryProduct
+          ? `${primaryProduct.sizeInches}" · ${primaryProduct.weightLbs} lbs · ${primaryProduct.editionType}`
+          : undefined,
+        itemPrice: primaryProduct ? formatCurrency(primaryProduct.price) : undefined,
+        itemImageUrl: toEmailProductImage(primaryProduct),
+        featuredDolls: featured,
+        certificateSerial: composerHandedOffCoa?.serialNumber,
+        receiptHtmlBlock,
+        productLinkUrl,
+      });
+    }
+
+    // certificate-receipt
+    return buildBrandedEmailHtml({
+      eventType: 'certificate-receipt',
+      recipientName: leadRecipient,
+      design: emailDesignDraft,
+      studioName: contactSettings.studioName,
+      contactEmail: contactSettings.email,
+      siteOrigin: cleanOrigin,
+      itemTitle:
+        composerHandedOffCoa?.dollTitle ||
+        composerSelectedOrder?.items?.[0]?.title ||
+        primaryProduct?.title ||
+        'Reborn Collector Doll',
+      itemPrice: primaryProduct
+        ? formatCurrency(primaryProduct.price)
+        : composerSelectedOrder
+        ? formatCurrency(composerSelectedOrder.totalAmount)
+        : undefined,
+      itemSubtitle:
+        composerHandedOffCoa?.sizeWeight ||
+        (primaryProduct
+          ? `${primaryProduct.sizeInches}" · ${primaryProduct.weightLbs} lbs · ${primaryProduct.editionType}`
+          : undefined),
+      itemImageUrl: toEmailProductImage(primaryProduct),
+      orderNumber: composerSelectedOrder?.orderNumber || composerHandedOffCoa?.orderNumber,
+      certificateSerial:
+        composerHandedOffCoa?.serialNumber ||
+        `${deriveStoreCertificatePrefix(contactSettings.studioName)}-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
+      customSubject: composerSubject,
+      customMessage: composerMessage,
+      receiptHtmlBlock,
+      productLinkUrl,
+    });
+  }, [
+    composerMode,
+    composerSelectedProducts,
+    composerSelectedOrder,
+    composerIncludeReceipt,
+    composerHandedOffCoa,
+    composerSubject,
+    composerMessage,
+    composerNewsletterHeadline,
+    combinedComposerRecipients,
+    products,
+    emailDesignDraft,
+    contactSettings,
+    siteOrigin,
+    adminSignatureDataUrl,
+  ]);
+
+  const previewEmailTemplate = useMemo(() => {
+    const cleanOrigin = siteOrigin.replace(/\/$/, '');
+    const sampleDolls = products.slice(0, 2).map((p) => {
+      const raw = String(p.images?.[0] || '').trim();
+      const imageUrl =
+        raw.startsWith('data:image/') && raw.length > 2500
+          ? `${cleanOrigin}/api/public/product-image/${encodeURIComponent(p.id)}`
+          : raw;
+      return {
+        id: p.id,
+        title: p.title,
+        subtitle: `${p.sizeInches}" · ${p.material}`,
+        price: formatCurrency(p.price),
+        imageUrl,
+        url: cleanOrigin ? `${cleanOrigin}/?product=${encodeURIComponent(p.id)}` : undefined,
+      };
+    });
+    const leadSample = sampleDolls[0];
+
+    return buildBrandedEmailHtml({
+      eventType: previewEventType,
+      recipientName: 'Clara Bennett',
+      design: emailDesignDraft,
+      studioName: contactSettings.studioName,
+      contactEmail: contactSettings.email,
+      siteOrigin: cleanOrigin,
+      itemTitle: leadSample?.title || 'Lelou Masterwork Reborn — Artist Edition',
+      itemPrice: leadSample?.price || '$3,850.00',
+      itemSubtitle: leadSample?.subtitle || '21" · Solid Platinum Silicone',
+      itemImageUrl: leadSample?.imageUrl,
+      itemProducts: sampleDolls,
+      productLinkUrl: leadSample?.url,
+      orderNumber: 'WB-4829',
+      totalAmount: '$3,272.50',
+      shippingAddress: 'Portland, OR, United States',
+      itemLines: sampleDolls.map((d) => `1× ${d.title} (${d.price})`),
+      customSpecsSummary: [
+        'Lavinia Toddler Kit · 26" · 6.5 lbs',
+        'Fair Rosy Mottled · Micro-Rooted Chestnut Mohair',
+      ],
+    });
+  }, [previewEventType, emailDesignDraft, contactSettings, products, siteOrigin]);
 
   // Compute real per-user order stats from orders list
   const userOrderStats = useMemo(() => {
@@ -548,6 +857,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       genTargetType === 'product' && genProductId !== 'mix'
         ? products.find((p) => p.id === genProductId) || null
         : null;
+    const existingAllNames = Array.from(
+      new Set([
+        ...reviews.map((r) => r.reviewerName),
+        ...adoptionHistory.map((h) => h.collectorName),
+      ])
+    );
     const drafts = generateBatchReviews({
       targetType: genTargetType,
       selectedProduct: pickedProduct,
@@ -555,6 +870,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       sentiment: genSentiment,
       topic: genTopic,
       count: genCount,
+      excludeNames: existingAllNames,
     });
     setGeneratedDrafts(drafts);
     setDraftModalOpen(true);
@@ -1116,6 +1432,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('certificates')}
+              className={`pb-3 text-xs sm:text-sm font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'certificates'
+                  ? 'border-[#5E2347] text-[#5E2347]'
+                  : 'border-transparent text-[#6E5863] hover:text-[#23141D]'
+              }`}
+            >
+              <Award className="w-4 h-4" />
+              Certificates
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('contact')}
               className={`pb-3 text-xs sm:text-sm font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'contact'
@@ -1479,6 +1807,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenReceipt(o)}
+                            title="View & download store-linked Purchase Receipt"
+                            className="px-2.5 py-1.5 rounded-md text-xs font-medium border border-[#E6D9D5] bg-white text-[#5E2347] hover:bg-[#FAF3F5] inline-flex items-center gap-1"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                            Receipt
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPrefillCertificateOrder(o);
+                              setActiveTab('certificates');
+                            }}
+                            title="Generate numbered Certificate of Authenticity for this order"
+                            className="px-2.5 py-1.5 rounded-md text-xs font-medium border border-[#E6D9D5] bg-[#FAF3F5] text-[#5E2347] hover:bg-[#F4ECE9] inline-flex items-center gap-1"
+                          >
+                            <Award className="w-3.5 h-3.5" />
+                            COA
+                          </button>
                           <button
                             type="button"
                             onClick={() => openOrderDetail(o)}
@@ -2190,18 +2539,637 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 5B: EMAIL STUDIO & OUTBOX */}
+        {/* TAB 5B: EMAIL STUDIO, NOREPLY SETUP, COMPOSER & OUTBOX */}
         {activeTab === 'emails' && (
           <div className="space-y-6">
+            {/* Multi-Recipient Email, COA & Receipt, External Message & Newsletter Composer */}
+            <div className="bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E6D9D5] pb-4">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-0.5">
+                    Website Dispatch Studio · Sending as{' '}
+                    <span className="font-mono text-[#5E2347]">
+                      {emailDesignDraft.noreplyName || contactSettings.studioName} &lt;
+                      {emailDesignDraft.noreplyEmail || 'noreply@willowbrooknursery.com'}&gt;
+                    </span>
+                  </p>
+                  <h2 className="font-display text-2xl font-semibold text-[#23141D]">
+                    Send Products, Certificates, Receipts, Custom Emails &amp; Newsletters
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['certificate-receipt', 'Doll, COA & Receipt'],
+                      ['external-message', 'Custom / External Email'],
+                      ['newsletter', 'Newsletter Campaign'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setComposerMode(mode)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                        composerMode === mode
+                          ? 'bg-[#5E2347] text-white border-[#5E2347]'
+                          : 'bg-[#FAF7F5] text-[#4A3842] border-[#E6D9D5] hover:bg-[#F4ECE9]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left 6 Cols: Audience & Content */}
+                <div className="lg:col-span-6 space-y-4">
+                  {/* Recipients Selection */}
+                  <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#23141D]">
+                        Recipients ({combinedComposerRecipients.length} selected)
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecipientUids(users.map((u) => u.uid))}
+                          className="font-medium text-[#5E2347] hover:underline"
+                        >
+                          Select All Users ({users.length})
+                        </button>
+                        <span className="text-[#8C6D79]">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecipientUids([])}
+                          className="text-[#6E5863] hover:underline"
+                        >
+                          Clear Users
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={userRecipientSearch}
+                      onChange={(e) => setUserRecipientSearch(e.target.value)}
+                      placeholder="Filter registered users by name or email..."
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-[#E6D9D5] rounded-lg"
+                    />
+
+                    <div className="max-h-36 overflow-y-auto border border-[#E6D9D5] rounded-lg bg-white divide-y divide-[#E6D9D5]">
+                      {users
+                        .filter((u) => {
+                          const q = userRecipientSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            u.email.toLowerCase().includes(q) ||
+                            (u.displayName || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((u) => {
+                          const checked = selectedRecipientUids.includes(u.uid);
+                          return (
+                            <label
+                              key={u.uid}
+                              className="px-3 py-1.5 flex items-center gap-2 text-xs cursor-pointer hover:bg-[#FAF7F5]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setSelectedRecipientUids((prev) =>
+                                    e.target.checked
+                                      ? [...prev, u.uid]
+                                      : prev.filter((id) => id !== u.uid)
+                                  );
+                                }}
+                                className="w-3.5 h-3.5 accent-[#5E2347]"
+                              />
+                              <span className="font-medium text-[#23141D] truncate">
+                                {u.displayName}
+                              </span>
+                              <span className="text-[#6E5863] truncate ml-auto">{u.email}</span>
+                            </label>
+                          );
+                        })}
+                      {users.length === 0 && (
+                        <p className="text-xs text-[#6E5863] p-3 text-center">
+                          No registered users yet.
+                        </p>
+                      )}
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs text-[#23141D] cursor-pointer pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={includeNewsletterSubs}
+                        onChange={(e) => setIncludeNewsletterSubs(e.target.checked)}
+                        className="w-4 h-4 accent-[#5E2347]"
+                      />
+                      <span className="font-medium">
+                        Include Active Newsletter Subscribers ({activeSubscribers.length})
+                      </span>
+                    </label>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#23141D] mb-1">
+                        External Email Addresses (comma, semicolon, or line separated)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={externalEmailsInput}
+                        onChange={(e) => setExternalEmailsInput(e.target.value)}
+                        placeholder="collector@example.com, friend@domain.org"
+                        className="w-full px-3 py-2 text-xs bg-white border border-[#E6D9D5] rounded-lg font-mono"
+                      />
+                      {parsedExternalEmails.length > 0 && (
+                        <p className="text-[11px] text-[#5E2347] mt-1">
+                          Parsed {parsedExternalEmails.length} external email address(es).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Mode-Specific Content Controls */}
+                  {composerMode === 'certificate-receipt' && (
+                    <div className="space-y-3 border border-[#E6D9D5] rounded-xl p-4 bg-white">
+                      {composerHandedOffCoa && (
+                        <div className="bg-[#FAF3F5] border border-[#B88B4A] rounded-lg p-3 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#5E2347] truncate">
+                              Attached from Certificate Studio: {composerHandedOffCoa.serialNumber}
+                            </p>
+                            <p className="text-[#6E5863] truncate">
+                              {composerHandedOffCoa.dollTitle} (
+                              {CERTIFICATE_LANGUAGES[composerHandedOffCoa.language].label} ·{' '}
+                              {composerHandedOffCoa.orientation})
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setComposerHandedOffCoa(null)}
+                            className="text-[11px] text-[#9B3B4E] hover:underline shrink-0"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium mb-1">
+                            Store Product / Doll
+                          </label>
+                          <select
+                            value={composerProductIds[0] || ''}
+                            onChange={(e) =>
+                              setComposerProductIds(e.target.value ? [e.target.value] : [])
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                          >
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.title} ({formatCurrency(p.price)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium mb-1">
+                            Optional Order Link
+                          </label>
+                          <select
+                            value={composerOrderId}
+                            onChange={(e) => {
+                              setComposerOrderId(e.target.value);
+                              const ord = orders.find((x) => x.id === e.target.value);
+                              if (ord) {
+                                if (ord.customerEmail && !parsedExternalEmails.includes(ord.customerEmail.toLowerCase())) {
+                                  const matchedUser = users.find(
+                                    (u) => u.email.toLowerCase() === ord.customerEmail.toLowerCase()
+                                  );
+                                  if (matchedUser) {
+                                    setSelectedRecipientUids((prev) =>
+                                      prev.includes(matchedUser.uid) ? prev : [...prev, matchedUser.uid]
+                                    );
+                                  } else {
+                                    setExternalEmailsInput((prev) =>
+                                      prev.trim() ? `${prev.trim()}, ${ord.customerEmail}` : ord.customerEmail
+                                    );
+                                  }
+                                }
+                                if (ord.items[0]?.productId) {
+                                  setComposerProductIds([ord.items[0].productId]);
+                                }
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                          >
+                            <option value="">Direct store product receipt</option>
+                            {orders.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.orderNumber} — {o.customerName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4 text-xs">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={composerIncludeCoa}
+                            onChange={(e) => setComposerIncludeCoa(e.target.checked)}
+                            className="w-4 h-4 accent-[#5E2347]"
+                          />
+                          <span>Attach Certificate of Authenticity (PNG)</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={composerIncludeReceipt}
+                            onChange={(e) => setComposerIncludeReceipt(e.target.checked)}
+                            className="w-4 h-4 accent-[#5E2347]"
+                          />
+                          <span>Include Linked Purchase Receipt</span>
+                        </label>
+                      </div>
+
+                      {composerIncludeCoa && !composerHandedOffCoa && (
+                        <div>
+                          <label className="block text-xs font-medium mb-1">
+                            Auto-Generated Certificate Language
+                          </label>
+                          <select
+                            value={composerCoaLanguage}
+                            onChange={(e) =>
+                              setComposerCoaLanguage(e.target.value as CertificateLanguage)
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                          >
+                            {(Object.keys(CERTIFICATE_LANGUAGES) as CertificateLanguage[]).map(
+                              (code) => (
+                                <option key={code} value={code}>
+                                  {CERTIFICATE_LANGUAGES[code].label}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {composerMode === 'newsletter' && (
+                    <div className="space-y-3 border border-[#E6D9D5] rounded-xl p-4 bg-white">
+                      <div>
+                        <label className="block text-xs font-medium mb-1">
+                          Newsletter Headline
+                        </label>
+                        <input
+                          type="text"
+                          value={composerNewsletterHeadline}
+                          onChange={(e) => setComposerNewsletterHeadline(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium mb-1">
+                          Featured Dolls Linked to Storefront ({composerProductIds.length} selected)
+                        </label>
+                        <div className="max-h-44 overflow-y-auto border border-[#E6D9D5] rounded-lg divide-y divide-[#E6D9D5]">
+                          {products.slice(0, 36).map((p) => {
+                            const checked = composerProductIds.includes(p.id);
+                            return (
+                              <label
+                                key={p.id}
+                                className="px-3 py-1.5 flex items-center gap-2.5 text-xs cursor-pointer hover:bg-[#FAF7F5]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setComposerProductIds((prev) =>
+                                      e.target.checked
+                                        ? [...prev, p.id].slice(0, 8)
+                                        : prev.filter((id) => id !== p.id)
+                                    )
+                                  }
+                                  className="w-3.5 h-3.5 accent-[#5E2347]"
+                                />
+                                {p.images?.[0] && (
+                                  <img
+                                    src={p.images[0]}
+                                    alt={p.title}
+                                    className="w-8 h-9 rounded object-cover border border-[#E6D9D5] shrink-0"
+                                  />
+                                )}
+                                <span className="truncate font-medium text-[#23141D]">{p.title}</span>
+                                <span className="ml-auto tabular-nums text-[#5E2347] shrink-0">
+                                  {formatCurrency(p.price)}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {composerMode === 'external-message' && (
+                    <div className="space-y-2 border border-[#E6D9D5] rounded-xl p-4 bg-white">
+                      <label className="block text-xs font-medium">
+                        Showcase Store Products with Photos ({composerProductIds.length} selected)
+                      </label>
+                      <div className="max-h-36 overflow-y-auto border border-[#E6D9D5] rounded-lg divide-y divide-[#E6D9D5]">
+                        {products.slice(0, 36).map((p) => {
+                          const checked = composerProductIds.includes(p.id);
+                          return (
+                            <label
+                              key={p.id}
+                              className="px-3 py-1.5 flex items-center gap-2.5 text-xs cursor-pointer hover:bg-[#FAF7F5]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setComposerProductIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, p.id].slice(0, 6)
+                                      : prev.filter((id) => id !== p.id)
+                                  )
+                                }
+                                className="w-3.5 h-3.5 accent-[#5E2347]"
+                              />
+                              {p.images?.[0] && (
+                                <img
+                                  src={p.images[0]}
+                                  alt={p.title}
+                                  className="w-7 h-8 rounded object-cover border border-[#E6D9D5] shrink-0"
+                                />
+                              )}
+                              <span className="truncate font-medium text-[#23141D]">{p.title}</span>
+                              <span className="ml-auto tabular-nums text-[#5E2347] shrink-0">
+                                {formatCurrency(p.price)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Shared Subject & Body Message */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">
+                        Email Subject Line (Optional override)
+                      </label>
+                      <input
+                        type="text"
+                        value={composerSubject}
+                        onChange={(e) => setComposerSubject(e.target.value)}
+                        placeholder={composerEmailPreview.subject}
+                        className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">
+                        {composerMode === 'newsletter'
+                          ? 'Newsletter Editorial Note'
+                          : 'Message Content'}
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={composerMessage}
+                        onChange={(e) => setComposerMessage(e.target.value)}
+                        placeholder={
+                          composerMode === 'external-message'
+                            ? 'Write a custom update, nursery concierge note, or adoption announcement...'
+                            : composerMode === 'newsletter'
+                            ? 'Share new studio castings, holiday gift sets, and available silicone newborns...'
+                            : 'Optional personal note to include alongside the attached Certificate & Receipt...'
+                        }
+                        className="w-full px-3 py-2 text-xs bg-[#FAF7F5] border border-[#E6D9D5] rounded-lg"
+                      />
+                    </div>
+
+                    {composerMode === 'external-message' && (
+                      <div className="flex flex-wrap items-center gap-4 text-xs">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={composerIncludeReceipt}
+                            onChange={(e) => setComposerIncludeReceipt(e.target.checked)}
+                            className="w-4 h-4 accent-[#5E2347]"
+                          />
+                          <span>Include Selected Product Receipt</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {bulkSendFeedback && (
+                    <p className="text-xs font-medium text-[#5E2347] bg-[#FAF3F5] border border-[#B88B4A] rounded-lg p-3">
+                      {bulkSendFeedback}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={sendingBulkEmail || combinedComposerRecipients.length === 0}
+                    onClick={async () => {
+                      setSendingBulkEmail(true);
+                      setBulkSendFeedback('');
+                      try {
+                        const attachments: Array<{ filename: string; contentBase64: string }> = [];
+                        const primaryProd = composerSelectedProducts[0] || products[0];
+
+                        if (composerMode === 'certificate-receipt' && composerIncludeCoa) {
+                          if (composerHandedOffCoa?.pngBase64) {
+                            attachments.push({
+                              filename: `certificate-${composerHandedOffCoa.serialNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}-${composerHandedOffCoa.language}.png`,
+                              contentBase64: composerHandedOffCoa.pngBase64,
+                            });
+                          } else if (primaryProd) {
+                            const serial = `${deriveStoreCertificatePrefix(contactSettings.studioName)}-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+                            const rendered = await renderCertificateToDataUrl({
+                              studioName: contactSettings.studioName,
+                              serialNumber: serial,
+                              dollTitle: primaryProd.title,
+                              sculptor: primaryProd.sculptor,
+                              specsLine: `${primaryProd.sizeInches} Inches · ${primaryProd.weightLbs} lbs`,
+                              collectorName: combinedComposerRecipients[0]?.name || 'Collector',
+                              leaveCollectorBlank: combinedComposerRecipients.length > 1,
+                              adoptionDate: formatLocalizedCertificateDate(
+                                new Date(),
+                                composerCoaLanguage
+                              ),
+                              leaveDateBlank: false,
+                              artistSignature: 'Clara Westbrook',
+                              artistRole: CERTIFICATE_LANGUAGES[composerCoaLanguage].defaultRole,
+                              palette: 'plum-gold',
+                              paperMode: 'parchment',
+                              orientation: 'landscape',
+                              designId: 'royal-crest',
+                              language: composerCoaLanguage,
+                              handwrittenSignatureDataUrl: adminSignatureDataUrl || undefined,
+                            });
+                            if (rendered.pngBase64) {
+                              attachments.push({
+                                filename: `certificate-${serial}-${composerCoaLanguage}.png`,
+                                contentBase64: rendered.pngBase64,
+                              });
+                            }
+                          }
+                        }
+
+                        const res = await onSendBulkAdminEmail({
+                          eventType: composerMode,
+                          recipients: combinedComposerRecipients,
+                          subject: composerEmailPreview.subject,
+                          previewText: composerEmailPreview.previewText,
+                          htmlBody: composerEmailPreview.htmlBody,
+                          fromName:
+                            emailDesignDraft.noreplyName?.trim() || contactSettings.studioName,
+                          fromEmail:
+                            emailDesignDraft.noreplyEmail?.trim() ||
+                            'noreply@willowbrooknursery.com',
+                          replyTo: emailDesignDraft.replyToEmail?.trim() || contactSettings.email,
+                          attachments,
+                        });
+                        const msg = `Dispatched to ${res.sentCount} recipient(s) via ${res.provider} (${res.senderAddress})`;
+                        setBulkSendFeedback(msg);
+                        notify(msg);
+                      } catch (err) {
+                        setBulkSendFeedback(
+                          err instanceof Error ? err.message : 'Could not send email campaign.'
+                        );
+                      } finally {
+                        setSendingBulkEmail(false);
+                      }
+                    }}
+                    className="btn-shine w-full py-2.5 px-4 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-50 inline-flex items-center justify-center gap-2"
+                  >
+                    <Send className="w-3.5 h-3.5 text-[#E7C896]" />
+                    {sendingBulkEmail
+                      ? 'Dispatching Emails...'
+                      : `Send to ${combinedComposerRecipients.length} Recipient${
+                          combinedComposerRecipients.length === 1 ? '' : 's'
+                        }`}
+                  </button>
+                </div>
+
+                {/* Right 6 Cols: Live Campaign Preview */}
+                <div className="lg:col-span-6 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs text-[#6E5863]">
+                    <span className="font-semibold text-[#23141D]">
+                      Live Campaign Email Preview
+                    </span>
+                    <span className="font-mono text-[11px] truncate max-w-[260px]">
+                      {composerEmailPreview.subject}
+                    </span>
+                  </div>
+                  <iframe
+                    title="Admin Campaign Email Preview"
+                    sandbox="allow-same-origin"
+                    srcDoc={composerEmailPreview.htmlBody}
+                    className="w-full h-[520px] rounded-xl border border-[#E6D9D5] bg-[#FAF7F5]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Newsletter Subscribers Directory */}
+            <div className="bg-white border border-[#E6D9D5] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Newspaper className="w-4 h-4 text-[#B88B4A]" />
+                  <h3 className="font-display text-2xl font-semibold text-[#23141D]">
+                    Newsletter Subscribers ({newsletterSubscribers.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerMode('newsletter');
+                    setIncludeNewsletterSubs(true);
+                    notify(`Selected ${activeSubscribers.length} newsletter subscriber(s)`);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
+                >
+                  Compose Newsletter for Subscribers
+                </button>
+              </div>
+
+              {newsletterSubscribers.length === 0 ? (
+                <p className="text-xs text-[#6E5863] py-6 text-center bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl">
+                  No newsletter subscribers yet. Visitors can sign up from the website footer form
+                  anytime.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E6D9D5] bg-[#FAF7F5] text-[11px] uppercase tracking-wider text-[#6E5863]">
+                        <th className="py-2.5 px-4">Subscriber</th>
+                        <th className="py-2.5 px-4">Status</th>
+                        <th className="py-2.5 px-4">Source</th>
+                        <th className="py-2.5 px-4">Joined</th>
+                        <th className="py-2.5 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E6D9D5]">
+                      {newsletterSubscribers.map((sub) => (
+                        <tr key={sub.id} className="hover:bg-[#FAF7F5]/70">
+                          <td className="py-2.5 px-4">
+                            <p className="font-medium text-[#23141D]">{sub.name}</p>
+                            <p className="text-[#6E5863] font-mono">{sub.email}</p>
+                          </td>
+                          <td className="py-2.5 px-4 font-medium text-[#5E2347]">{sub.status}</td>
+                          <td className="py-2.5 px-4 text-[#6E5863]">{sub.source}</td>
+                          <td className="py-2.5 px-4 text-[#6E5863]">{sub.createdAtLabel}</td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onToggleNewsletterSubscriber(sub)}
+                                className="px-2.5 py-1 rounded border border-[#E6D9D5] bg-white hover:bg-[#F4ECE9]"
+                              >
+                                {sub.status === 'subscribed' ? 'Unsubscribe' : 'Resubscribe'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteNewsletterSubscriber(sub.id)}
+                                title="Delete subscriber"
+                                className="p-1.5 rounded border border-[#E6D9D5] bg-white text-[#9B3B4E] hover:bg-[#FAF3F5]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Branded Design & Auto-Send Triggers */}
+              {/* Branded Design, Noreply Sender Setup & Auto-Send Triggers */}
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setSavingEmailDesign(true);
                   try {
                     await onSaveEmailDesign(emailDesignDraft);
-                    notify('Branded email template design & auto-send rules saved');
+                    notify('Website noreply email setup & branded template rules saved');
                   } catch (err) {
                     notify(err instanceof Error ? err.message : 'Unable to save email settings.');
                   } finally {
@@ -2212,11 +3180,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               >
                 <div>
                   <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A] mb-0.5">
-                    Branded Email Styling
+                    Website Noreply Sender &amp; Styling
                   </p>
                   <h2 className="font-display text-2xl font-semibold text-[#23141D]">
-                    Customize Email Style &amp; Auto-Triggers
+                    Noreply Setup &amp; Email Style
                   </h2>
+                </div>
+
+                <div className="bg-[#FAF7F5] border border-[#E6D9D5] rounded-xl p-3.5 space-y-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5E2347]">
+                    Outgoing Website Noreply Setup
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">Sender Display Name</label>
+                      <input
+                        type="text"
+                        value={emailDesignDraft.noreplyName || ''}
+                        onChange={(e) =>
+                          setEmailDesignDraft({ ...emailDesignDraft, noreplyName: e.target.value })
+                        }
+                        placeholder={contactSettings.studioName}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-[#E6D9D5] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">Noreply Email</label>
+                      <input
+                        type="email"
+                        value={emailDesignDraft.noreplyEmail || ''}
+                        onChange={(e) =>
+                          setEmailDesignDraft({ ...emailDesignDraft, noreplyEmail: e.target.value })
+                        }
+                        placeholder="noreply@willowbrooknursery.com"
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-[#E6D9D5] rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      Optional Reply-To Address
+                    </label>
+                    <input
+                      type="email"
+                      value={emailDesignDraft.replyToEmail || ''}
+                      onChange={(e) =>
+                        setEmailDesignDraft({ ...emailDesignDraft, replyToEmail: e.target.value })
+                      }
+                      placeholder={contactSettings.email}
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-[#E6D9D5] rounded-lg font-mono"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -2296,7 +3310,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   disabled={savingEmailDesign}
                   className="btn-shine w-full py-2.5 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60"
                 >
-                  {savingEmailDesign ? 'Saving Email Design...' : 'Save Branded Email Style'}
+                  {savingEmailDesign ? 'Saving Email Setup...' : 'Save Noreply & Branded Style'}
                 </button>
               </form>
 
@@ -2308,7 +3322,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       Admin Live Preview
                     </p>
                     <h3 className="font-display text-2xl font-semibold text-[#23141D]">
-                      Collector Email Design Preview
+                      Automatic Trigger Email Preview
                     </h3>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -2340,7 +3354,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
                 <iframe
                   title="Admin Branded Email Preview"
-                  sandbox=""
+                  sandbox="allow-same-origin"
                   srcDoc={previewEmailTemplate.htmlBody}
                   className="w-full h-[540px] rounded-xl border border-[#E6D9D5] bg-[#FAF7F5]"
                 />
@@ -2658,7 +3672,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full px-3.5 py-2 text-sm bg-white border border-[#E6D9D5] rounded-lg focus:outline-none focus:border-[#5E2347]"
                   />
                   <p className="text-[11px] text-[#6E5863] mt-1">
-                    Updates the top header wordmark, page titles, footer, and emails immediately.
+                    Updates the top header wordmark, page titles, certificates, receipts, footer, and emails immediately.
                   </p>
                 </div>
                 <div>
@@ -3118,6 +4132,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB 8: NUMBERED CERTIFICATE OF AUTHENTICITY STUDIO */}
+        {activeTab === 'certificates' && (
+          <CertificateStudio
+            studioName={contactSettings.studioName}
+            products={products}
+            orders={orders}
+            prefillOrder={prefillCertificateOrder}
+            onClearPrefillOrder={() => setPrefillCertificateOrder(null)}
+            onNotify={notify}
+            adminSignatureDataUrl={adminSignatureDataUrl}
+            onAdminSignatureChange={onAdminSignatureChange}
+            onEmailCertificate={(payload) => {
+              setComposerMode('certificate-receipt');
+              setComposerHandedOffCoa(payload);
+              setComposerIncludeCoa(true);
+              setComposerIncludeReceipt(true);
+              setComposerCoaLanguage(payload.language);
+              if (payload.productId) {
+                setComposerProductIds([payload.productId]);
+              }
+              if (payload.orderNumber) {
+                const ord = orders.find((o) => o.orderNumber === payload.orderNumber);
+                if (ord) setComposerOrderId(ord.id);
+              }
+              if (payload.recipientEmail) {
+                const emailLower = payload.recipientEmail.toLowerCase();
+                const matchedUser = users.find((u) => u.email.toLowerCase() === emailLower);
+                if (matchedUser) {
+                  setSelectedRecipientUids([matchedUser.uid]);
+                } else {
+                  setExternalEmailsInput(payload.recipientEmail);
+                }
+              }
+              setActiveTab('emails');
+              notify(
+                `Certificate ${payload.serialNumber} attached to Email Studio — choose recipients and click Send.`
+              );
+            }}
+          />
         )}
       </div>
 
@@ -3626,21 +4681,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-3 border-t border-[#E6D9D5]">
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  className="px-4 py-2 rounded-lg text-sm font-medium border border-[#E6D9D5] hover:bg-[#F4ECE9]"
-                >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingOrder}
-                  className="px-5 py-2 rounded-lg text-sm font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60"
-                >
-                  {savingOrder ? 'Saving...' : 'Update Order'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E6D9D5]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenReceipt(selectedOrder);
+                      setSelectedOrder(null);
+                    }}
+                    className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[#E6D9D5] bg-white text-[#5E2347] hover:bg-[#FAF3F5] inline-flex items-center gap-1.5"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    Purchase Receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrefillCertificateOrder(selectedOrder);
+                      setSelectedOrder(null);
+                      setActiveTab('certificates');
+                    }}
+                    className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[#5E2347]/40 bg-[#FAF3F5] text-[#5E2347] hover:bg-[#F4ECE9] inline-flex items-center gap-1.5"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    Generate Certificate
+                  </button>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrder(null)}
+                    className="px-4 py-2 rounded-lg text-sm font-medium border border-[#E6D9D5] hover:bg-[#F4ECE9]"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingOrder}
+                    className="px-5 py-2 rounded-lg text-sm font-medium bg-[#5E2347] text-white hover:bg-[#471835] disabled:opacity-60"
+                  >
+                    {savingOrder ? 'Saving...' : 'Update Order'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -4555,7 +5637,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="p-4 bg-[#FAF7F5]">
               <iframe
                 title="Outbox Email Preview"
-                sandbox=""
+                sandbox="allow-same-origin"
                 srcDoc={inspectedOutboxEmail.htmlBody}
                 className="w-full h-[540px] rounded-xl border border-[#E6D9D5] bg-white"
               />

@@ -163,13 +163,16 @@
     },
     "EmailDesignSettings": {
       "title": "EmailDesignSettings",
-      "description": "Branded email design copy and automatic dispatch toggles controlled by Admin.",
+      "description": "Branded email design copy, website noreply sender setup, and automatic dispatch toggles controlled by Admin.",
       "type": "object",
       "properties": {
         "brandTagline": { "type": "string", "minLength": 2, "maxLength": 140 },
         "greetingPrefix": { "type": "string", "minLength": 2, "maxLength": 80 },
         "signatureLine": { "type": "string", "minLength": 2, "maxLength": 120 },
         "footerNotice": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "noreplyEmail": { "type": "string", "maxLength": 160 },
+        "noreplyName": { "type": "string", "maxLength": 120 },
+        "replyToEmail": { "type": "string", "maxLength": 160 },
         "autoSendCartAdd": { "type": "boolean" },
         "autoSendCustomDoll": { "type": "boolean" },
         "autoSendAdoptDoll": { "type": "boolean" },
@@ -252,9 +255,11 @@
     },
     "AdoptionRecord": {
       "title": "AdoptionRecord",
-      "description": "Publicly browsable non-PII timeline of adopted dolls with adoption date & time and COA provenance.",
+      "description": "Publicly browsable non-PII timeline of adopted dolls with adoption date & time, price, linked store productId, and COA provenance.",
       "type": "object",
       "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "price": { "type": "number" },
         "dollTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
         "sculptName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "artist": { "type": "string", "minLength": 2, "maxLength": 80 },
@@ -329,7 +334,16 @@
         "recipientName": { "type": "string", "maxLength": 120 },
         "eventType": {
           "type": "string",
-          "enum": ["cart-add", "custom-doll", "adopt-doll", "accessories-purchase", "discount"],
+          "enum": [
+            "cart-add",
+            "custom-doll",
+            "adopt-doll",
+            "accessories-purchase",
+            "discount",
+            "certificate-receipt",
+            "external-message",
+            "newsletter"
+          ],
           "maxLength": 40
         },
         "subject": { "type": "string", "minLength": 2, "maxLength": 180 },
@@ -343,6 +357,20 @@
         "userId", "recipientEmail", "recipientName", "eventType", "subject",
         "previewText", "htmlBody", "deliveryProvider", "createdAtLabel", "createdAt"
       ]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Visitor or collector subscribed to nursery newsletters.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["subscribed", "unsubscribed"], "maxLength": 20 },
+        "source": { "type": "string", "maxLength": 60 },
+        "createdAtLabel": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "status", "source", "createdAtLabel", "createdAt"]
     }
   },
   "firestore": {
@@ -385,6 +413,10 @@
     "/emails/{emailId}": {
       "schema": { "$ref": "#/entities/DispatchedEmail" },
       "description": "Owner/admin readable branded email log."
+    },
+    "/newsletterSubscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "Publicly creatable newsletter subscriptions; admin-only readable and manageable."
     }
   }
 }

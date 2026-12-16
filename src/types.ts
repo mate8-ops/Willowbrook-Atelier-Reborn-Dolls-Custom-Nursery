@@ -200,6 +200,8 @@ export interface SearchedProductCandidate {
 
 export interface AdoptionRecord {
   id: string;
+  productId?: string;
+  price?: number;
   dollTitle: string;
   sculptName: string;
   artist: string;
@@ -251,13 +253,19 @@ export type EmailEventType =
   | 'custom-doll'
   | 'adopt-doll'
   | 'accessories-purchase'
-  | 'discount';
+  | 'discount'
+  | 'certificate-receipt'
+  | 'external-message'
+  | 'newsletter';
 
 export interface EmailDesignSettings {
   brandTagline: string;
   greetingPrefix: string;
   signatureLine: string;
   footerNotice: string;
+  noreplyEmail?: string;
+  noreplyName?: string;
+  replyToEmail?: string;
   autoSendCartAdd: boolean;
   autoSendCustomDoll: boolean;
   autoSendAdoptDoll: boolean;
@@ -279,6 +287,50 @@ export interface DispatchedEmail {
   deliveryProvider: string;
   createdAtLabel: string;
   createdAt?: Timestamp;
+}
+
+export interface NewsletterSubscriber {
+  id: string;
+  email: string;
+  name: string;
+  status: 'subscribed' | 'unsubscribed';
+  source: string;
+  createdAtLabel: string;
+  createdAt?: Timestamp;
+}
+
+export interface PurchaseReceiptItem {
+  productId: string;
+  title: string;
+  sculptName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  image: string;
+  storeLinked: boolean;
+  isCustom?: boolean;
+}
+
+export interface PurchaseReceiptData {
+  receiptNumber: string;
+  orderNumber: string;
+  issuedAtLabel: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  shippingAddress: string;
+  status: string;
+  orderType: 'standard' | 'custom' | 'store-product';
+  items: PurchaseReceiptItem[];
+  subtotal: number;
+  discountApplied: number;
+  discountCode?: string;
+  shippingCost: number;
+  totalAmount: number;
+  certificateNumber?: string;
+  notes?: string;
+  signatureDataUrl?: string;
+  signedByLabel?: string;
 }
 
 export interface IntegrationSettings {

@@ -38,30 +38,42 @@ export const REVIEW_COUNTRIES = [
 ] as const;
 
 const REVIEWER_NAMES = [
-  'Hannah Miller',
-  'Claire Beaumont',
-  'Marcus Gallagher',
-  'Sofia Alverez',
-  'Denise Whitaker',
-  'Priya Nair',
-  'Rachel Goldstein',
-  'Naomi Takahashi',
-  'Emily Thornton',
-  'David Kowalski',
-  'Grace Lindqvist',
-  'Patricia Vance',
-  'Camille Laurent',
-  'Tessa Lindholm',
-  'Angela Morrison',
-  'Rebecca Cho',
-  'Monique Dupuis',
-  'Lydia Henderson',
-  'Olivia Kowalczyk',
-  'Katherine Brooks',
-  'Miriam Patel',
-  'Evelyn Sorensen',
-  'Natalie Bergstrom',
-  'Sandra Caldwell',
+  'Vivian Mercer',
+  'Gemma Whitfield',
+  'Naomi Hayashi',
+  'Sabrina Richter',
+  'Lorraine Novak',
+  'Jacqueline Cho',
+  'Talia Zimmerman',
+  'Estelle Marchand',
+  'Annika Holmstrom',
+  'Serena Castellano',
+  'Bettina Vogel',
+  'Mallory Sutton',
+  'Brianna Callahan',
+  'Paloma Serrano',
+  'Noor Al-Mansoor',
+  'Celine Girard',
+  'Katrina Jensen',
+  'Sylvie Tremblay',
+  'Darlene Frazier',
+  'Hana Novakova',
+  'Rory MacLeod',
+  'Alina Kovalev',
+  'Marissa Delgado',
+  'Gretchen Bauer',
+  'Fiona McIntyre',
+  'Priscilla Kwan',
+  'Adrienne Laurent',
+  'Lorelei Hartmann',
+  'Carmen Esquivel',
+  'Delilah Harper',
+  'Jillian Prescott',
+  'Yolanda Ramirez',
+  'Bianca Lombardi',
+  'Maureen OShea',
+  'Nadine Fournier',
+  'Wendy Halvorsen',
 ];
 
 interface TemplateEntry {
@@ -69,15 +81,32 @@ interface TemplateEntry {
   comment: string;
 }
 
-function pickRandomNames(count: number): string[] {
-  const pool = [...REVIEWER_NAMES];
+function pickRandomNames(count: number, excludeNames: string[] = []): string[] {
+  const excludedLower = new Set(excludeNames.map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const freshPool = REVIEWER_NAMES.filter((name) => !excludedLower.has(name.toLowerCase()));
+  const pool = freshPool.length >= count ? [...freshPool] : [...freshPool, ...REVIEWER_NAMES];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   const result: string[] = [];
-  for (let i = 0; i < count; i++) {
-    result.push(pool[i % pool.length]);
+  const used = new Set<string>();
+  for (let i = 0; i < pool.length && result.length < count; i++) {
+    const candidate = pool[i];
+    if (!used.has(candidate.toLowerCase())) {
+      used.add(candidate.toLowerCase());
+      result.push(candidate);
+    }
+  }
+  let suffix = 2;
+  while (result.length < count) {
+    const base = REVIEWER_NAMES[result.length % REVIEWER_NAMES.length];
+    const uniqueName = `${base} ${String.fromCharCode(64 + suffix)}.`;
+    if (!used.has(uniqueName.toLowerCase()) && !excludedLower.has(uniqueName.toLowerCase())) {
+      used.add(uniqueName.toLowerCase());
+      result.push(uniqueName);
+    }
+    suffix += 1;
   }
   return result;
 }
@@ -276,10 +305,19 @@ export function generateBatchReviews(params: {
   sentiment: ReviewSentiment;
   topic: string;
   count: number;
+  excludeNames?: string[];
 }): GeneratedReviewDraft[] {
-  const { targetType, selectedProduct, allProducts, sentiment, topic, count } = params;
+  const {
+    targetType,
+    selectedProduct,
+    allProducts,
+    sentiment,
+    topic,
+    count,
+    excludeNames = [],
+  } = params;
   const safeCount = Math.max(1, Math.min(12, count));
-  const names = pickRandomNames(safeCount);
+  const names = pickRandomNames(safeCount, excludeNames);
   const cleanTopic = topic.trim() || 'Product Quality & Realism';
 
   const drafts: GeneratedReviewDraft[] = [];

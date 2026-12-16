@@ -5402,5 +5402,143 @@
     "featured": false,
     "includeCertificate": false,
     "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-theo-platinum-silicone",
+    "title": "Theo Cashmere-Knit Platinum Silicone Newborn",
+    "sculptName": "Theo 19\" Peaceful Silicone Boy",
+    "sculptor": "Clara Westbrook",
+    "category": "Full-Body Silicone",
+    "price": 2890,
+    "sizeInches": 19,
+    "weightLbs": 7.4,
+    "material": "100% Solid Dragon Skin 10 Platinum Silicone",
+    "hairType": "Micro-Rooted Espresso Mohair Wisps",
+    "eyeColor": "Sleeping / Closed",
+    "skinTone": "Fair Rosy Mottled",
+    "description": "Pour-cast in a single seamless mold from soft platinum silicone, Theo captures peaceful newborn slumber with realistic veining, tipped nails, and a sage-oatmeal cashmere knit layette.",
+    "images": [
+      "/src/assets/images/silicone_baby_theo_1797360705678.jpg"
+    ],
+    "stock": 2,
+    "editionType": "Collector Masterpiece",
+    "featured": true,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-amara-heirloom-toddler",
+    "title": "Amara Curly-Crown Heirloom Toddler & Lamb",
+    "sculptName": "Amara 24\" Portrait Toddler",
+    "sculptor": "Eleanor Vance",
+    "category": "Toddler Dolls",
+    "price": 940,
+    "sizeInches": 24,
+    "weightLbs": 5.8,
+    "material": "SoftTouch Silicone-Vinyl & Weighted Suede Body",
+    "hairType": "Micro-Rooted Espresso Curls",
+    "eyeColor": "Warm Chestnut Brown",
+    "skinTone": "Rich Warm Bronze",
+    "description": "Expressive 24-inch collector toddler featuring softly blushed cocoa-bronze complexion, hand-rooted curly mohair, an ivory linen embroidered dress, and her companion lamb plush.",
+    "images": [
+      "/src/assets/images/heirloom_toddler_amara_1797360705986.jpg"
+    ],
+    "stock": 4,
+    "editionType": "Artist Edition",
+    "featured": true,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-lumina-preemie-twins",
+    "title": "Lumina & Wren Willow-Bassinet Preemie Twins",
+    "sculptName": "Lumina & Wren 15\" Preemie Pair",
+    "sculptor": "Hannah Lindstrom",
+    "category": "Limited Editions",
+    "price": 2450,
+    "sizeInches": 15,
+    "weightLbs": 6.2,
+    "material": "Full-Body Platinum Silicone Twin Pair",
+    "hairType": "Delicate Hand-Painted Newborn Peach Fuzz",
+    "eyeColor": "Sleeping / Closed",
+    "skinTone": "Fair Peachy Blushed",
+    "description": "Matched 15-inch preemie twin pair cradled cheek-to-cheek inside a woven willow bassinet with cream and blush pointelle wraps, knit bonnets, and dual signed provenance certificates.",
+    "images": [
+      "/src/assets/images/preemie_twin_set_lumina_1797360706811.jpg"
+    ],
+    "stock": 2,
+    "editionType": "Limited Run",
+    "featured": true,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-celeste-smiling-girl",
+    "title": "Celeste Smocked-Linen Smiling Infant",
+    "sculptName": "Celeste 20\" Awake Joyful Sculpt",
+    "sculptor": "Ping Lau",
+    "category": "Newborn & Infant",
+    "price": 465,
+    "sizeInches": 20,
+    "weightLbs": 4.5,
+    "material": "GentleTouch Vinyl & Weighted Doe-Suede Body",
+    "hairType": "Hand-Rooted Honey-Brown Ringlets",
+    "eyeColor": "Warm Hazel Green",
+    "skinTone": "Fair Rosy Cheeked",
+    "description": "Radiant 20-inch awake infant doll sculpted with bright Lauscha hazel eyes, dimpled smile, honey-brown rooted curls, and a botanical floral smocked linen romper.",
+    "images": [
+      "/src/assets/images/smiling_baby_celeste_1797360710413.jpg"
+    ],
+    "stock": 6,
+    "editionType": "Artist Edition",
+    "featured": false,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-keepsake-layette-trunk",
+    "title": "Willowbrook Grand Welcome Wicker Trunk & Newborn Set",
+    "sculptName": "Heritage 18\" Newborn + 8-Piece Layette Trunk",
+    "sculptor": "Clara Westbrook",
+    "category": "Clothing & Accessories",
+    "price": 585,
+    "sizeInches": 18,
+    "weightLbs": 6.4,
+    "material": "GentleTouch Vinyl Newborn & Woven Wicker Trunk",
+    "hairType": "Soft Hand-Painted Newborn Crown",
+    "eyeColor": "Sleeping / Closed",
+    "skinTone": "Fair Newborn Mottled",
+    "description": "Complete gifting ensemble pairing an 18-inch sleeping newborn inside a brass-clasped woven wicker nursery trunk stocked with cashmere booties, ribbed bonnets, linen swaddle, and care brush.",
+    "images": [
+      "/src/assets/images/luxury_layette_gift_trunk_1797360708296.jpg"
+    ],
+    "stock": 5,
+    "editionType": "Collector Masterpiece",
+    "featured": true,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
+  },
+  {
+    "id": "baby-mateo-awake-silicone",
+    "title": "Mateo Bear-Beanie Awake Silicone Boy",
+    "sculptName": "Mateo 19\" Awake Silicone Sculpt",
+    "sculptor": "Clara Westbrook",
+    "category": "Full-Body Silicone",
+    "price": 2680,
+    "sizeInches": 19,
+    "weightLbs": 7.1,
+    "material": "100% Solid Platinum Silicone",
+    "hairType": "Micro-Rooted Soft Dark Brown Hair",
+    "eyeColor": "Deep Espresso Brown",
+    "skinTone": "Warm Golden Olive",
+    "description": "Awake solid platinum silicone baby boy sculpted with warm olive undertones, curious dark crystal eyes, articulated arms, ribbed organic cream sleeper, and signature bear-eared knit cap.",
+    "images": [
+      "/src/assets/images/silicone_newborn_mateo_1797360707951.jpg"
+    ],
+    "stock": 3,
+    "editionType": "Collector Masterpiece",
+    "featured": false,
+    "includeCertificate": true,
+    "createdBy": "system_seed"
   }
 ]

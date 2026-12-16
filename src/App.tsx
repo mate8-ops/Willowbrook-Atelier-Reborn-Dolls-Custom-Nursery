@@ -63,10 +63,12 @@ import {
   EmailDesignSettings,
   EmailEventType,
   GeneratedReviewDraft,
+  NewsletterSubscriber,
   Order,
   OrderStatus,
   Product,
   ProductCategory,
+  PurchaseReceiptData,
   Review,
   ReviewTargetType,
   SearchedProductCandidate,
@@ -99,6 +101,8 @@ import { AuthPage } from './components/AuthPage';
 import { CartCheckoutPage } from './components/CartCheckoutPage';
 import { CollectorAccountPage } from './components/CollectorAccountPage';
 import { AdoptionRegistryPage } from './components/AdoptionRegistryPage';
+import { PurchaseReceiptModal } from './components/PurchaseReceiptModal';
+import { buildReceiptFromOrder } from './utils/receiptHelpers';
 import {
   DEFAULT_CONTACT_SETTINGS,
   InfoPage,
@@ -209,6 +213,52 @@ function writeCachedWatermarkSettings(settings: WatermarkConfig): void {
 
 const BAG_STORAGE_KEY = 'willowbrook_bag_v1';
 const GUEST_ORDERS_STORAGE_KEY = 'willowbrook_guest_orders_v1';
+const ADMIN_SIGNATURE_CACHE_KEY = 'wb_admin_handwritten_signature_v1';
+const RECEIPT_SIGNATURES_CACHE_KEY = 'wb_admin_receipt_signatures_v1';
+
+interface SavedReceiptSignatureEntry {
+  signatureDataUrl: string;
+  signedByLabel: string;
+}
+
+function readCachedAdminSignature(): string {
+  try {
+    return localStorage.getItem(ADMIN_SIGNATURE_CACHE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeCachedAdminSignature(dataUrl: string): void {
+  try {
+    if (dataUrl) {
+      localStorage.setItem(ADMIN_SIGNATURE_CACHE_KEY, dataUrl);
+    } else {
+      localStorage.removeItem(ADMIN_SIGNATURE_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+function readCachedReceiptSignatures(): Record<string, SavedReceiptSignatureEntry> {
+  try {
+    const raw = localStorage.getItem(RECEIPT_SIGNATURES_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, SavedReceiptSignatureEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedReceiptSignatures(map: Record<string, SavedReceiptSignatureEntry>): void {
+  try {
+    localStorage.setItem(RECEIPT_SIGNATURES_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
 
 function readCachedCart(): CartItem[] {
   try {
@@ -326,18 +376,31 @@ function MainApp() {
     Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>
   >(DEFAULT_EMAIL_DESIGN);
   const [dispatchedEmails, setDispatchedEmails] = useState<DispatchedEmail[]>([]);
+  const [newsletterSubscribers, setNewsletterSubscribers] = useState<NewsletterSubscriber[]>([]);
+  const [activeReceipt, setActiveReceipt] = useState<PurchaseReceiptData | null>(null);
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterName, setNewsletterName] = useState('');
+  const [newsletterSubmitting, setNewsletterSubmitting] = useState(false);
+  const [newsletterStatusMsg, setNewsletterStatusMsg] = useState<string | null>(null);
   const [contactSettings, setContactSettings] = useState<ContactSettings>(() =>
     readCachedContactSettings()
   );
   const [watermarkSettings, setWatermarkSettings] = useState<WatermarkConfig>(() =>
     readCachedWatermarkSettings()
   );
+  const [adminSignatureDataUrl, setAdminSignatureDataUrl] = useState<string>(() =>
+    readCachedAdminSignature()
+  );
+  const [receiptSignatures, setReceiptSignatures] = useState<
+    Record<string, SavedReceiptSignatureEntry>
+  >(() => readCachedReceiptSignatures());
 
   const [activePage, setActivePage] = useState<AppPage>('home');
   const [returnPage, setReturnPage] = useState<AppPage>('home');
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
 
   const [activeCategory, setActiveCategory] = useState<'All Dolls' | ProductCategory>('All Dolls');
+  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'sold'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'size-desc'>(
     'featured'
@@ -355,7 +418,40 @@ function MainApp() {
     writeCachedCart(cart);
   }, [cart]);
 
+  const handleAdminSignatureChange = useCallback((dataUrl: string) => {
+    setAdminSignatureDataUrl(dataUrl);
+    writeCachedAdminSignature(dataUrl);
+  }, []);
+
+  const handleSaveReceiptSignature = useCallback(
+    (receiptNumber: string, signatureDataUrl: string, signedByLabel: string) => {
+      setReceiptSignatures((prev) => {
+        const next = {
+          ...prev,
+          [receiptNumber]: { signatureDataUrl, signedByLabel },
+        };
+        writeCachedReceiptSignatures(next);
+        return next;
+      });
+      setActiveReceipt((prev) =>
+        prev && prev.receiptNumber === receiptNumber
+          ? {
+              ...prev,
+              signatureDataUrl: signatureDataUrl || undefined,
+              signedByLabel,
+            }
+          : prev
+      );
+      if (signatureDataUrl && !adminSignatureDataUrl) {
+        setAdminSignatureDataUrl(signatureDataUrl);
+        writeCachedAdminSignature(signatureDataUrl);
+      }
+    },
+    [adminSignatureDataUrl]
+  );
+
   const pendingRegRef = useRef<Record<string, PendingProfileDraft>>({});
+  const handledQueryProductRef = useRef(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const emailedCartIdsRef = useRef<Set<string>>(new Set());
 
@@ -592,35 +688,45 @@ function MainApp() {
             WATERMARKED_ADOPTION_RE.test(img) ||
             img !== h.image ||
             cur.dollTitle !== h.dollTitle ||
+            cur.productId !== h.productId ||
+            cur.price !== h.price ||
             curSamples.length !== (h.sampleImages?.length || 0)
           );
         });
         for (let i = 0; i < histToSync.length; i += 8) {
           const chunk = histToSync.slice(i, i + 8);
           await Promise.all(
-            chunk.map((rec) =>
-              setDoc(
+            chunk.map((rec) => {
+              const alreadyExists = existingHist.has(rec.id);
+              const basePayload = {
+                ...(rec.productId ? { productId: rec.productId } : {}),
+                ...(typeof rec.price === 'number' ? { price: rec.price } : {}),
+                dollTitle: rec.dollTitle,
+                sculptName: rec.sculptName,
+                artist: rec.artist,
+                category: rec.category,
+                editionType: rec.editionType,
+                collectorName: rec.collectorName,
+                country: rec.country,
+                coaNumber: rec.coaNumber,
+                image: rec.image,
+                sampleImages: rec.sampleImages || [rec.image],
+                adoptedAtIso: rec.adoptedAtIso,
+                adoptedAtLabel: rec.adoptedAtLabel,
+                storyNote: rec.storyNote,
+              };
+              return setDoc(
                 doc(db, 'adoptionHistory', rec.id),
-                {
-                  dollTitle: rec.dollTitle,
-                  sculptName: rec.sculptName,
-                  artist: rec.artist,
-                  category: rec.category,
-                  editionType: rec.editionType,
-                  collectorName: rec.collectorName,
-                  country: rec.country,
-                  coaNumber: rec.coaNumber,
-                  image: rec.image,
-                  sampleImages: rec.sampleImages || [rec.image],
-                  adoptedAtIso: rec.adoptedAtIso,
-                  adoptedAtLabel: rec.adoptedAtLabel,
-                  storyNote: rec.storyNote,
-                  createdBy: user.uid,
-                  createdAt: serverTimestamp(),
-                },
+                alreadyExists
+                  ? basePayload
+                  : {
+                      ...basePayload,
+                      createdBy: user.uid,
+                      createdAt: serverTimestamp(),
+                    },
                 { merge: true }
-              )
-            )
+              );
+            })
           );
         }
       } catch {
@@ -778,6 +884,18 @@ function MainApp() {
             greetingPrefix: data.greetingPrefix || DEFAULT_EMAIL_DESIGN.greetingPrefix,
             signatureLine: data.signatureLine || DEFAULT_EMAIL_DESIGN.signatureLine,
             footerNotice: data.footerNotice || DEFAULT_EMAIL_DESIGN.footerNotice,
+            noreplyName:
+              data.noreplyName !== undefined
+                ? data.noreplyName
+                : DEFAULT_EMAIL_DESIGN.noreplyName,
+            noreplyEmail:
+              data.noreplyEmail !== undefined
+                ? data.noreplyEmail
+                : DEFAULT_EMAIL_DESIGN.noreplyEmail,
+            replyToEmail:
+              data.replyToEmail !== undefined
+                ? data.replyToEmail
+                : DEFAULT_EMAIL_DESIGN.replyToEmail,
             autoSendCartAdd:
               data.autoSendCartAdd !== undefined
                 ? Boolean(data.autoSendCartAdd)
@@ -963,6 +1081,7 @@ function MainApp() {
 
     let unsubUsers = () => {};
     let unsubCarts = () => {};
+    let unsubSubscribers = () => {};
     if (isAdmin) {
       const usersQuery = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
       unsubUsers = onSnapshot(
@@ -988,6 +1107,22 @@ function MainApp() {
           setCarts([]);
         }
       );
+
+      unsubSubscribers = onSnapshot(
+        query(collection(db, 'newsletterSubscribers'), orderBy('createdAt', 'desc')),
+        (snapshot) => {
+          const list: NewsletterSubscriber[] = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<NewsletterSubscriber, 'id'>),
+          }));
+          setNewsletterSubscribers(list);
+        },
+        () => {
+          setNewsletterSubscribers([]);
+        }
+      );
+    } else {
+      setNewsletterSubscribers([]);
     }
 
     return () => {
@@ -995,6 +1130,7 @@ function MainApp() {
       unsubEmails();
       unsubUsers();
       unsubCarts();
+      unsubSubscribers();
     };
   }, [authReady, currentUser, isAdmin]);
 
@@ -1424,6 +1560,8 @@ function MainApp() {
         : [];
       map.set(rec.id, {
         ...rec,
+        productId: rec.productId || cleanSeed?.productId,
+        price: typeof rec.price === 'number' ? rec.price : cleanSeed?.price,
         sampleImages:
           rawSamples.length > 0
             ? rawSamples
@@ -1483,7 +1621,12 @@ function MainApp() {
 
       const presentIds = new Set(filtered.map((p) => p.id));
       const newCleanLux = SEED_DOLLS.filter(
-        (d) => (d.id.startsWith('lux-') || d.id.startsWith('col-')) && !presentIds.has(d.id)
+        (d) =>
+          (d.id.startsWith('lux-') ||
+            d.id.startsWith('col-') ||
+            d.id.startsWith('sold-') ||
+            d.id.startsWith('baby-')) &&
+          !presentIds.has(d.id)
       );
       return newCleanLux.length > 0 ? [...filtered, ...newCleanLux] : filtered;
     };
@@ -1509,16 +1652,29 @@ function MainApp() {
     [catalogProducts]
   );
 
+  const availableCount = useMemo(
+    () => publicCatalogProducts.filter((p) => p.stock > 0).length,
+    [publicCatalogProducts]
+  );
+
+  const soldCount = useMemo(
+    () => publicCatalogProducts.filter((p) => p.stock <= 0).length,
+    [publicCatalogProducts]
+  );
+
   const homeFeaturedProducts = useMemo(() => {
-    const featured = publicCatalogProducts.filter((p) => p.featured);
-    const others = publicCatalogProducts.filter((p) => !p.featured);
-    return [...featured, ...others].slice(0, 6);
+    const featuredInStock = publicCatalogProducts.filter((p) => p.featured && p.stock > 0);
+    const otherInStock = publicCatalogProducts.filter((p) => !p.featured && p.stock > 0);
+    const featuredSold = publicCatalogProducts.filter((p) => p.featured && p.stock <= 0);
+    return [...featuredInStock, ...otherInStock, ...featuredSold].slice(0, 6);
   }, [publicCatalogProducts]);
 
   const visibleProducts = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const list = publicCatalogProducts.filter((p) => {
       if (activeCategory !== 'All Dolls' && p.category !== activeCategory) return false;
+      if (availabilityFilter === 'available' && p.stock <= 0) return false;
+      if (availabilityFilter === 'sold' && p.stock > 0) return false;
       if (!q) return true;
       return (
         p.title.toLowerCase().includes(q) ||
@@ -1535,7 +1691,7 @@ function MainApp() {
       if (a.featured !== b.featured) return a.featured ? -1 : 1;
       return a.title.localeCompare(b.title);
     });
-  }, [publicCatalogProducts, activeCategory, searchQuery, sortBy]);
+  }, [publicCatalogProducts, activeCategory, availabilityFilter, searchQuery, sortBy]);
 
   const relatedProducts = useMemo(() => {
     if (!selectedProduct) return [];
@@ -1554,7 +1710,9 @@ function MainApp() {
       payload: EmailTemplatePayload;
     }) => {
       if (!auth.currentUser || !opts.recipientEmail) return;
+      const siteOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const built = buildBrandedEmailHtml({
+        siteOrigin,
         ...opts.payload,
         design: emailDesign,
         studioName: contactSettings.studioName,
@@ -1574,6 +1732,9 @@ function MainApp() {
             recipientEmail: opts.recipientEmail,
             subject: built.subject,
             htmlBody: built.htmlBody,
+            fromName: emailDesign.noreplyName || contactSettings.studioName,
+            fromEmail: emailDesign.noreplyEmail || '',
+            replyTo: emailDesign.replyToEmail || contactSettings.email,
           }),
         });
         if (res.ok) {
@@ -1605,7 +1766,11 @@ function MainApp() {
         createdAt: serverTimestamp(),
       });
     },
-    [emailDesign, contactSettings.studioName, contactSettings.email]
+    [
+      emailDesign,
+      contactSettings.studioName,
+      contactSettings.email,
+    ]
   );
 
   // Cart Actions
@@ -1632,6 +1797,12 @@ function MainApp() {
       !emailedCartIdsRef.current.has(product.id)
     ) {
       emailedCartIdsRef.current.add(product.id);
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const rawCartImg = String(product.images?.[0] || '').trim();
+      const cartEmailImg =
+        rawCartImg.startsWith('data:image/') && rawCartImg.length > 2500
+          ? `${origin}/api/public/product-image/${encodeURIComponent(product.id)}`
+          : rawCartImg;
       dispatchBrandedEmail({
         userId: currentUser.uid,
         recipientEmail: currentUser.email,
@@ -1642,6 +1813,8 @@ function MainApp() {
           itemTitle: product.title,
           itemPrice: formatCurrency(product.price),
           itemSubtitle: `${product.sizeInches}" · ${product.material}`,
+          itemImageUrl: cartEmailImg,
+          productLinkUrl: origin ? `${origin}/?product=${encodeURIComponent(product.id)}` : undefined,
         },
       }).catch(() => {});
     }
@@ -1755,6 +1928,8 @@ function MainApp() {
             .toString(36)
             .slice(2, 5)}`;
           return setDoc(doc(db, 'adoptionHistory', histId), {
+            productId: c.product.id,
+            price: c.product.price,
             dollTitle: c.product.title.slice(0, 140),
             sculptName: c.product.sculptName.slice(0, 100),
             artist: c.product.sculptor.slice(0, 80),
@@ -1776,6 +1951,24 @@ function MainApp() {
 
       // Dispatch automatic branded confirmation email(s) for verified accounts
       if (currentUser && currentUser.emailVerified && currentUser.email) {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const mapCartShowcase = (items: typeof itemsSnapshot) =>
+          items.map((i) => {
+            const rawImg = String(i.product.images?.[0] || '').trim();
+            const imageUrl =
+              rawImg.startsWith('data:image/') && rawImg.length > 2500
+                ? `${origin}/api/public/product-image/${encodeURIComponent(i.product.id)}`
+                : rawImg;
+            return {
+              id: i.product.id,
+              title: `${i.quantity}× ${i.product.title}`,
+              subtitle: `${i.product.sizeInches}" · ${i.product.material}`,
+              price: formatCurrency(i.product.price * i.quantity),
+              imageUrl,
+              url: origin ? `${origin}/?product=${encodeURIComponent(i.product.id)}` : undefined,
+            };
+          });
+
         if (dollCartItems.length > 0 && emailDesign.autoSendAdoptDoll) {
           dispatchBrandedEmail({
             userId: currentUser.uid,
@@ -1790,6 +1983,7 @@ function MainApp() {
               itemLines: dollCartItems.map(
                 (i) => `${i.quantity}× ${i.product.title} (${formatCurrency(i.product.price)})`
               ),
+              itemProducts: mapCartShowcase(dollCartItems),
             },
           }).catch(() => {});
         }
@@ -1807,6 +2001,7 @@ function MainApp() {
               itemLines: accessoryCartItems.map(
                 (i) => `${i.quantity}× ${i.product.title} (${formatCurrency(i.product.price)})`
               ),
+              itemProducts: mapCartShowcase(accessoryCartItems),
             },
           }).catch(() => {});
         }
@@ -1895,6 +2090,8 @@ function MainApp() {
           : shortNameParts[0] || 'Collector';
 
       await setDoc(doc(db, 'adoptionHistory', `adp-cust-${Date.now().toString(36)}`), {
+        productId: 'custom-commission',
+        price: payload.estimatedPrice,
         dollTitle: `Bespoke ${payload.customSpecs.baseSculpt}`.slice(0, 140),
         sculptName: payload.customSpecs.baseSculpt.slice(0, 100),
         artist: `${contactSettings.studioName} Custom Bench`.slice(0, 80),
@@ -1920,6 +2117,16 @@ function MainApp() {
       }).catch(() => {});
 
       if (currentUser && currentUser.emailVerified && currentUser.email && emailDesign.autoSendCustomDoll) {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const rawPreview = String(payload.previewImage || '').trim();
+        const customImg =
+          rawPreview && !rawPreview.startsWith('data:image/')
+            ? rawPreview
+            : customPreselect?.images?.[0] && !customPreselect.images[0].startsWith('data:image/')
+            ? customPreselect.images[0]
+            : customPreselect?.id
+            ? `${origin}/api/public/product-image/${encodeURIComponent(customPreselect.id)}`
+            : '/src/assets/images/adopted_sample_eloise_1797114000722.jpg';
         dispatchBrandedEmail({
           userId: currentUser.uid,
           recipientEmail: currentUser.email,
@@ -1929,6 +2136,12 @@ function MainApp() {
             recipientName: payload.customerName,
             orderNumber,
             totalAmount: formatCurrency(payload.estimatedPrice),
+            itemTitle: `Custom ${payload.customSpecs.baseSculpt}`,
+            itemImageUrl: customImg,
+            productLinkUrl:
+              customPreselect?.id && origin
+                ? `${origin}/?product=${encodeURIComponent(customPreselect.id)}`
+                : undefined,
             customSpecsSummary: [
               `${payload.customSpecs.baseSculpt} · ${payload.customSpecs.sizeInches}" · ${payload.customSpecs.weightLbs} lbs`,
               `${payload.customSpecs.material} · ${payload.customSpecs.skinTone}`,
@@ -2312,6 +2525,147 @@ function MainApp() {
     }
   };
 
+  const handleSendBulkAdminEmail = async (payload: {
+    eventType: EmailEventType;
+    recipients: Array<{ email: string; name: string; userId: string }>;
+    subject: string;
+    previewText: string;
+    htmlBody: string;
+    fromName: string;
+    fromEmail: string;
+    replyTo?: string;
+    attachments?: Array<{ filename: string; contentBase64: string }>;
+  }): Promise<{ sentCount: number; provider: string; senderAddress: string }> => {
+    if (!currentUser || !isAdmin) {
+      throw new Error('Only signed-in admins can dispatch nursery emails.');
+    }
+    const token = await handleGetIdToken();
+    const res = await fetch('/api/admin/emails/bulk', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        recipients: payload.recipients,
+        subject: payload.subject,
+        htmlBody: payload.htmlBody,
+        fromName: payload.fromName,
+        fromEmail: payload.fromEmail,
+        replyTo: payload.replyTo,
+        attachments: payload.attachments,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Could not send emails right now.');
+    }
+
+    const nowLabel = new Date().toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    const results: Array<{
+      email: string;
+      name: string;
+      userId: string;
+      provider: string;
+      senderUsed: string;
+    }> = Array.isArray(data.results) ? data.results : [];
+
+    await Promise.all(
+      results.map((r, idx) => {
+        const emailId = `em-${Date.now().toString(36)}-${idx}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`;
+        const safeUserId =
+          r.userId && /^[a-zA-Z0-9_-]{1,128}$/.test(r.userId) ? r.userId : 'external';
+        return setDoc(doc(db, 'emails', emailId), {
+          userId: safeUserId,
+          recipientEmail: r.email.slice(0, 160),
+          recipientName: (r.name || 'Collector').slice(0, 120),
+          eventType: payload.eventType,
+          subject: payload.subject.slice(0, 180),
+          previewText: (payload.previewText || payload.subject).slice(0, 240),
+          htmlBody: payload.htmlBody.slice(0, 39500),
+          deliveryProvider: (r.provider || data.provider || 'Website Noreply').slice(0, 60),
+          createdAtLabel: nowLabel,
+          createdAt: serverTimestamp(),
+        });
+      })
+    );
+
+    return {
+      sentCount: Number(data.sentCount || results.length),
+      provider: String(data.provider || 'Website Noreply'),
+      senderAddress: String(data.senderAddress || `${payload.fromName} <${payload.fromEmail}>`),
+    };
+  };
+
+  const handleSubscribeNewsletter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = newsletterEmail.trim().toLowerCase();
+    const cleanName = newsletterName.trim() || 'Nursery Subscriber';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setNewsletterStatusMsg('Please enter a valid email address to subscribe.');
+      return;
+    }
+    setNewsletterSubmitting(true);
+    setNewsletterStatusMsg(null);
+    try {
+      const subId = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const nowLabel = new Date().toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+      await setDoc(doc(db, 'newsletterSubscribers', subId), {
+        email: cleanEmail.slice(0, 160),
+        name: cleanName.slice(0, 120),
+        status: 'subscribed',
+        source: 'website-footer',
+        createdAtLabel: nowLabel,
+        createdAt: serverTimestamp(),
+      });
+      setNewsletterEmail('');
+      setNewsletterName('');
+      setNewsletterStatusMsg(
+        `Subscribed! ${contactSettings.studioName} will send new nursery arrivals & newsletter editions to ${cleanEmail}.`
+      );
+    } catch {
+      setNewsletterStatusMsg('Could not complete subscription right now. Please try again.');
+    } finally {
+      setNewsletterSubmitting(false);
+    }
+  };
+
+  const handleToggleNewsletterSubscriber = async (subscriber: NewsletterSubscriber) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'newsletterSubscribers', subscriber.id), {
+        status: subscriber.status === 'subscribed' ? 'unsubscribed' : 'subscribed',
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `newsletterSubscribers/${subscriber.id}`
+      );
+    }
+  };
+
+  const handleDeleteNewsletterSubscriber = async (subscriberId: string) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'newsletterSubscribers', subscriberId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `newsletterSubscribers/${subscriberId}`);
+    }
+  };
+
   const handleSaveWatermarkSettings = async (settings: WatermarkConfig) => {
     if (!currentUser || !isAdmin) return;
     const normalized = normalizeWatermarkSettings(settings);
@@ -2363,11 +2717,28 @@ function MainApp() {
     Boolean(currentUser?.emailVerified) &&
     (currentUser?.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
-  const openProductPage = (product: Product) => {
+  const openProductPage = useCallback((product: Product) => {
     setSelectedProduct(product);
     setActivePage('product');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
+
+  useEffect(() => {
+    if (handledQueryProductRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const productParam = params.get('product');
+    if (!productParam) {
+      handledQueryProductRef.current = true;
+      return;
+    }
+    const found =
+      publicCatalogProducts.find((p) => p.id === productParam) ||
+      catalogProducts.find((p) => p.id === productParam);
+    if (found) {
+      handledQueryProductRef.current = true;
+      openProductPage(found);
+    }
+  }, [publicCatalogProducts, catalogProducts, openProductPage]);
 
   const renderViewModeToggle = () => (
     <div
@@ -2443,6 +2814,11 @@ function MainApp() {
               fallbackLabel={product.title}
               className="w-full h-full min-h-[124px] sm:min-h-[180px] object-cover transition-transform duration-500 group-hover:scale-[1.03] select-none"
             />
+            {product.stock <= 0 && (
+              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#23141D]/85 text-[#FAF7F5] text-[10px] font-medium tracking-wide pointer-events-none">
+                Sold · Adopted
+              </span>
+            )}
             <WatermarkOverlay
               settings={watermarkSettings}
               studioName={contactSettings.studioName}
@@ -2498,8 +2874,12 @@ function MainApp() {
                 <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                   {formatCurrency(product.price)}
                 </span>
-                <span className="text-[11px] text-[#6E5863]">
-                  {product.stock > 0 ? `${product.stock} left` : 'Custom'}
+                <span
+                  className={`text-[11px] ${
+                    product.stock > 0 ? 'text-[#6E5863]' : 'text-[#8C3D4E] font-medium'
+                  }`}
+                >
+                  {product.stock > 0 ? `${product.stock} left` : 'Sold · Adopted Out'}
                 </span>
               </div>
 
@@ -2511,18 +2891,27 @@ function MainApp() {
                 >
                   Inspect Doll
                 </button>
-                <button
-                  type="button"
-                  disabled={product.stock <= 0}
-                  onClick={() => {
-                    addToCart(product, 1);
-                    navigateTo('cart');
-                  }}
-                  className="btn-shine px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium bg-[#FAF7F5] border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] disabled:opacity-40 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3 h-3" />
-                  Adopt
-                </button>
+                {product.stock > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addToCart(product, 1);
+                      navigateTo('cart');
+                    }}
+                    className="btn-shine px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium bg-[#FAF7F5] border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Adopt
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openProductPage(product)}
+                    className="px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium bg-[#F4ECE9] border border-[#E6D9D5] text-[#5E2347] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    Sold Archive
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2560,6 +2949,11 @@ function MainApp() {
             fallbackLabel={product.title}
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] select-none"
           />
+          {product.stock <= 0 && (
+            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#23141D]/85 text-[#FAF7F5] text-[10px] font-medium tracking-wide pointer-events-none">
+              Sold · Adopted
+            </span>
+          )}
           <WatermarkOverlay
             settings={watermarkSettings}
             studioName={contactSettings.studioName}
@@ -2608,23 +3002,36 @@ function MainApp() {
               <span className="text-sm sm:text-base font-semibold text-[#5E2347] tabular-nums">
                 {formatCurrency(product.price)}
               </span>
-              <span className="text-[11px] text-[#6E5863]">
-                {product.stock > 0 ? `${product.stock} left` : 'Custom'}
+              <span
+                className={`text-[11px] ${
+                  product.stock > 0 ? 'text-[#6E5863]' : 'text-[#8C3D4E] font-medium'
+                }`}
+              >
+                {product.stock > 0 ? `${product.stock} left` : 'Sold · Adopted Out'}
               </span>
             </div>
 
-            <button
-              type="button"
-              disabled={product.stock <= 0}
-              onClick={() => {
-                addToCart(product, 1);
-                navigateTo('cart');
-              }}
-              className="btn-shine px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-[11px] sm:text-xs font-medium bg-[#FAF7F5] border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] disabled:opacity-40 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3 h-3" />
-              Adopt
-            </button>
+            {product.stock > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  addToCart(product, 1);
+                  navigateTo('cart');
+                }}
+                className="btn-shine px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-[11px] sm:text-xs font-medium bg-[#FAF7F5] border border-[#E6D9D5] text-[#23141D] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3 h-3" />
+                Adopt
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openProductPage(product)}
+                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-[11px] sm:text-xs font-medium bg-[#F4ECE9] border border-[#E6D9D5] text-[#5E2347] hover:bg-[#5E2347] hover:text-white hover:border-[#5E2347] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                View Archive
+              </button>
+            )}
           </div>
         </div>
       </motion.article>
@@ -2956,8 +3363,35 @@ function MainApp() {
             onDeleteReviewAdmin={handleDeleteReviewAdmin}
             onApproveSearchedProducts={handleApproveSearchedProducts}
             onSaveEmailDesign={handleSaveEmailDesign}
+            adoptionHistory={mergedAdoptionHistory}
+            newsletterSubscribers={newsletterSubscribers}
+            onOpenReceipt={(ord) => {
+              const cleanOrderNum = ord.orderNumber || `WB-${ord.id.slice(0, 6).toUpperCase()}`;
+              const receiptNum = `RCP-${cleanOrderNum}`;
+              const savedSig = receiptSignatures[receiptNum];
+              const sigDataUrl =
+                savedSig !== undefined ? savedSig.signatureDataUrl : adminSignatureDataUrl;
+              const sigLabel =
+                savedSig?.signedByLabel ||
+                (sigDataUrl ? `${contactSettings.studioName} Authorized Representative` : undefined);
+              setActiveReceipt(
+                buildReceiptFromOrder(
+                  ord,
+                  catalogProducts,
+                  undefined,
+                  contactSettings.studioName,
+                  sigDataUrl || undefined,
+                  sigLabel
+                )
+              );
+            }}
+            onSendBulkAdminEmail={handleSendBulkAdminEmail}
+            onDeleteNewsletterSubscriber={handleDeleteNewsletterSubscriber}
+            onToggleNewsletterSubscriber={handleToggleNewsletterSubscriber}
             watermarkSettings={watermarkSettings}
             onSaveWatermarkSettings={handleSaveWatermarkSettings}
+            adminSignatureDataUrl={adminSignatureDataUrl}
+            onAdminSignatureChange={handleAdminSignatureChange}
             getIdToken={handleGetIdToken}
             onExitAdmin={() => navigateTo('home')}
           />
@@ -2966,6 +3400,8 @@ function MainApp() {
         <main className="flex-1 min-w-0">
           <AdoptionRegistryPage
             records={mergedAdoptionHistory}
+            products={publicCatalogProducts}
+            onOpenProduct={openProductPage}
             onBack={() => navigateTo('home')}
             onExploreStore={() => navigateTo('store')}
             onOpenCustomStudio={() => navigateTo('custom-order')}
@@ -3004,6 +3440,26 @@ function MainApp() {
             onGoToAuth={(m) => openAuthPage(m || 'login', 'cart')}
             onSubmitOrder={handleSubmitCartOrder}
             onViewMyOrders={() => navigateTo('orders')}
+            onViewReceipt={(ord) => {
+              const cleanOrderNum = ord.orderNumber || `WB-${ord.id.slice(0, 6).toUpperCase()}`;
+              const receiptNum = `RCP-${cleanOrderNum}`;
+              const savedSig = receiptSignatures[receiptNum];
+              const sigDataUrl =
+                savedSig !== undefined ? savedSig.signatureDataUrl : adminSignatureDataUrl;
+              const sigLabel =
+                savedSig?.signedByLabel ||
+                (sigDataUrl ? `${contactSettings.studioName} Authorized Representative` : undefined);
+              setActiveReceipt(
+                buildReceiptFromOrder(
+                  ord,
+                  catalogProducts,
+                  undefined,
+                  contactSettings.studioName,
+                  sigDataUrl || undefined,
+                  sigLabel
+                )
+              );
+            }}
           />
         </main>
       ) : activePage === 'orders' ? (
@@ -3019,6 +3475,32 @@ function MainApp() {
             onGoToAuth={(m) => openAuthPage(m || 'login', 'orders')}
             onCancelOrder={handleCancelMyOrder}
             onUpdateProfile={handleUpdateMyProfile}
+            onViewReceipt={(ord) => {
+              const cleanOrderNum = ord.orderNumber || `WB-${ord.id.slice(0, 6).toUpperCase()}`;
+              const receiptNum = `RCP-${cleanOrderNum}`;
+              const savedSig = receiptSignatures[receiptNum];
+              const sigDataUrl =
+                savedSig !== undefined ? savedSig.signatureDataUrl : adminSignatureDataUrl;
+              const sigLabel =
+                savedSig?.signedByLabel ||
+                (sigDataUrl ? `${contactSettings.studioName} Authorized Representative` : undefined);
+              setActiveReceipt(
+                buildReceiptFromOrder(
+                  ord,
+                  catalogProducts,
+                  undefined,
+                  contactSettings.studioName,
+                  sigDataUrl || undefined,
+                  sigLabel
+                )
+              );
+            }}
+            onOpenProduct={(productId) => {
+              const found =
+                publicCatalogProducts.find((p) => p.id === productId) ||
+                catalogProducts.find((p) => p.id === productId);
+              if (found) openProductPage(found);
+            }}
           />
         </main>
       ) : activePage === 'custom-order' ? (
@@ -3032,6 +3514,26 @@ function MainApp() {
             onGoToAuth={(m) => openAuthPage(m || 'login', 'custom-order')}
             onViewMyOrders={() => navigateTo('orders')}
             onSubmitCustomOrder={handleSubmitCustomOrder}
+            onViewReceipt={(ord) => {
+              const cleanOrderNum = ord.orderNumber || `WB-${ord.id.slice(0, 6).toUpperCase()}`;
+              const receiptNum = `RCP-${cleanOrderNum}`;
+              const savedSig = receiptSignatures[receiptNum];
+              const sigDataUrl =
+                savedSig !== undefined ? savedSig.signatureDataUrl : adminSignatureDataUrl;
+              const sigLabel =
+                savedSig?.signedByLabel ||
+                (sigDataUrl ? `${contactSettings.studioName} Authorized Representative` : undefined);
+              setActiveReceipt(
+                buildReceiptFromOrder(
+                  ord,
+                  catalogProducts,
+                  undefined,
+                  contactSettings.studioName,
+                  sigDataUrl || undefined,
+                  sigLabel
+                )
+              );
+            }}
           />
         </main>
       ) : activePage === 'product' && selectedProduct ? (
@@ -3158,7 +3660,42 @@ function MainApp() {
               </div>
             </motion.div>
 
-            {/* Clean Wrapping Category Filter Tabs */}
+            {/* Clean Wrapping Availability & Category Filter Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'all', label: `All Editions (${publicCatalogProducts.length})` },
+                    { id: 'available', label: `Ready to Adopt (${availableCount})` },
+                    { id: 'sold', label: `Sold Archive (${soldCount})` },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = availabilityFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAvailabilityFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
+                        isActive
+                          ? 'bg-[#5E2347] text-white border-[#5E2347]'
+                          : 'bg-white text-[#5A4651] border-[#E6D9D5] hover:border-[#5E2347]/50 hover:text-[#23141D]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('adopted-history')}
+                className="text-xs font-medium text-[#5E2347] hover:underline underline-offset-2"
+              >
+                Browse Adopted Baby Histories ({mergedAdoptionHistory.length}) →
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#E6D9D5] mb-8 pb-1">
               {FILTER_TABS.map((cat) => {
                 const active = activeCategory === cat;
@@ -3199,6 +3736,7 @@ function MainApp() {
                   onClick={() => {
                     setSearchQuery('');
                     setActiveCategory('All Dolls');
+                    setAvailabilityFilter('all');
                   }}
                   className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
                 >
@@ -3589,12 +4127,78 @@ function MainApp() {
             </div>
           </div>
 
+          {/* Public Nursery Newsletter Subscription */}
+          <div className="bg-white border border-[#E6D9D5] rounded-2xl p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="max-w-xl space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#5E2347]">
+                Nursery Newsletter
+              </p>
+              <h3 className="font-display text-xl sm:text-2xl font-semibold text-[#23141D]">
+                New Baby Arrivals &amp; Studio Editions
+              </h3>
+              <p className="text-xs text-[#4A3842] leading-relaxed">
+                Receive direct notifications from {contactSettings.studioName} when new newborn and
+                toddler dolls open for adoption, plus collector care notes.
+              </p>
+            </div>
+            <form
+              onSubmit={handleSubscribeNewsletter}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto lg:min-w-[440px]"
+            >
+              <input
+                type="text"
+                value={newsletterName}
+                onChange={(e) => setNewsletterName(e.target.value)}
+                placeholder="Your name (optional)"
+                maxLength={120}
+                className="px-3.5 py-2.5 rounded-lg border border-[#E6D9D5] bg-[#FDF9F8] text-xs text-[#23141D] focus:outline-none focus:ring-2 focus:ring-[#5E2347]/20 sm:w-40"
+              />
+              <input
+                type="email"
+                required
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
+                placeholder="you@example.com"
+                maxLength={160}
+                className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E6D9D5] bg-[#FDF9F8] text-xs text-[#23141D] focus:outline-none focus:ring-2 focus:ring-[#5E2347]/20"
+              />
+              <button
+                type="submit"
+                disabled={newsletterSubmitting}
+                className="btn-shine px-4 py-2.5 rounded-lg bg-[#5E2347] text-white text-xs font-medium hover:bg-[#471835] disabled:opacity-60 whitespace-nowrap"
+              >
+                {newsletterSubmitting ? 'Subscribing...' : 'Subscribe'}
+              </button>
+            </form>
+          </div>
+          {newsletterStatusMsg && (
+            <p className="text-xs text-[#5E2347] font-medium -mt-6">{newsletterStatusMsg}</p>
+          )}
+
           <div className="pt-6 border-t border-[#E6D9D5] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[#5A4651]">
             <span>© {new Date().getFullYear()} {contactSettings.studioName}. All rights reserved.</span>
             <span>Signed Certificates of Authenticity · Insured Worldwide Nursery Courier</span>
           </div>
         </div>
       </footer>
+
+      <PurchaseReceiptModal
+        receipt={activeReceipt}
+        studioName={contactSettings.studioName}
+        canSign={isAdmin}
+        defaultStoreSignature={adminSignatureDataUrl}
+        onSaveSignature={handleSaveReceiptSignature}
+        onClose={() => setActiveReceipt(null)}
+        onOpenProduct={(productId) => {
+          const found =
+            publicCatalogProducts.find((p) => p.id === productId) ||
+            catalogProducts.find((p) => p.id === productId);
+          if (found) {
+            setActiveReceipt(null);
+            openProductPage(found);
+          }
+        }}
+      />
     </div>
   );
 }

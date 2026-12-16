@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Minus, Plus, Receipt, ShoppingBag, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { User } from 'firebase/auth';
 import { CartItem, DiscountRule, Order } from '../types';
@@ -30,6 +30,7 @@ interface CartCheckoutPageProps {
     shippingAddress: string;
   }) => Promise<Order>;
   onViewMyOrders: () => void;
+  onViewReceipt?: (order: Order) => void;
 }
 
 export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
@@ -44,6 +45,7 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
   onGoToAuth,
   onSubmitOrder,
   onViewMyOrders,
+  onViewReceipt,
 }) => {
   const [checkoutMode, setCheckoutMode] = useState(false);
   const [customerName, setCustomerName] = useState(currentUser?.displayName || '');
@@ -185,10 +187,20 @@ export const CartCheckoutPage: React.FC<CartCheckoutPageProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap gap-2.5 pt-2">
+              {onViewReceipt && (
+                <button
+                  type="button"
+                  onClick={() => onViewReceipt(confirmedOrder)}
+                  className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] inline-flex items-center gap-1.5"
+                >
+                  <Receipt className="w-3.5 h-3.5 text-[#E7C896]" />
+                  View Purchase Receipt
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onViewMyOrders}
-                className="px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835]"
+                className="px-4 py-2 rounded-lg text-xs font-medium border border-[#5E2347] text-[#5E2347] hover:bg-[#FAF3F5]"
               >
                 Track My Orders
               </button>

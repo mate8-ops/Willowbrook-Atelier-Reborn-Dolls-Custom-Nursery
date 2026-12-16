@@ -204,6 +204,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'brandTagline', 'greetingPrefix', 'signatureLine', 'footerNotice',
+          'noreplyEmail', 'noreplyName', 'replyToEmail',
           'autoSendCartAdd', 'autoSendCustomDoll', 'autoSendAdoptDoll',
           'autoSendAccessories', 'autoSendDiscount', 'updatedBy', 'updatedAt'
         ])
@@ -211,6 +212,9 @@ service cloud.firestore {
         && isValidRequiredString(data.greetingPrefix, 2, 80)
         && isValidRequiredString(data.signatureLine, 2, 120)
         && isValidRequiredString(data.footerNotice, 4, 300)
+        && (!('noreplyEmail' in data) || isValidOptionalString(data.noreplyEmail, 160))
+        && (!('noreplyName' in data) || isValidOptionalString(data.noreplyName, 120))
+        && (!('replyToEmail' in data) || isValidOptionalString(data.replyToEmail, 160))
         && data.autoSendCartAdd is bool
         && data.autoSendCustomDoll is bool
         && data.autoSendAdoptDoll is bool
@@ -280,10 +284,12 @@ service cloud.firestore {
           'adoptedAtLabel', 'storyNote', 'createdBy', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'dollTitle', 'sculptName', 'artist', 'category', 'editionType',
+          'productId', 'price', 'dollTitle', 'sculptName', 'artist', 'category', 'editionType',
           'collectorName', 'country', 'coaNumber', 'image', 'sampleImages', 'adoptedAtIso',
           'adoptedAtLabel', 'storyNote', 'createdBy', 'createdAt'
         ])
+        && (!('productId' in data) || isValidOptionalString(data.productId, 128))
+        && (!('price' in data) || (data.price is number && data.price >= 0 && data.price <= 100000))
         && isValidRequiredString(data.dollTitle, 2, 140)
         && isValidRequiredString(data.sculptName, 2, 100)
         && isValidRequiredString(data.artist, 2, 80)
@@ -353,11 +359,29 @@ service cloud.firestore {
         && isValidId(data.userId)
         && isValidRequiredString(data.recipientEmail, 3, 160)
         && isValidOptionalString(data.recipientName, 120)
-        && data.eventType in ['cart-add', 'custom-doll', 'adopt-doll', 'accessories-purchase', 'discount']
+        && data.eventType in [
+          'cart-add', 'custom-doll', 'adopt-doll', 'accessories-purchase',
+          'discount', 'certificate-receipt', 'external-message', 'newsletter'
+        ]
         && isValidRequiredString(data.subject, 2, 180)
         && isValidOptionalString(data.previewText, 240)
         && isValidRequiredString(data.htmlBody, 20, 40000)
         && isValidOptionalString(data.deliveryProvider, 60)
+        && isValidOptionalString(data.createdAtLabel, 80)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNewsletterSubscriber(data) {
+      return data.keys().hasAll([
+          'email', 'name', 'status', 'source', 'createdAtLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'name', 'status', 'source', 'createdAtLabel', 'createdAt'
+        ])
+        && isValidRequiredString(data.email, 5, 160)
+        && isValidOptionalString(data.name, 120)
+        && data.status in ['subscribed', 'unsubscribed']
+        && isValidOptionalString(data.source, 60)
         && isValidOptionalString(data.createdAtLabel, 80)
         && data.createdAt is timestamp;
     }
@@ -401,6 +425,7 @@ service cloud.firestore {
           (settingId == 'emailDesign' && isValidEmailDesignSettings(incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'brandTagline', 'greetingPrefix', 'signatureLine', 'footerNotice',
+              'noreplyEmail', 'noreplyName', 'replyToEmail',
               'autoSendCartAdd', 'autoSendCustomDoll', 'autoSendAdoptDoll',
               'autoSendAccessories', 'autoSendDiscount', 'updatedBy', 'updatedAt'
             ])) ||
@@ -549,6 +574,25 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isAdmin() && isValidId(emailId);
+    }
+
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isAdmin() && isValidId(subscriberId);
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+
+      allow create: if isValidId(subscriberId)
+        && isValidNewsletterSubscriber(incoming())
+        && incoming().status == 'subscribed'
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(subscriberId)
+        && isValidNewsletterSubscriber(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status']);
+
+      allow delete: if isAdmin() && isValidId(subscriberId);
     }
 
     match /admins/{userId} {

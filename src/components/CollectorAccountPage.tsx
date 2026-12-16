@@ -8,6 +8,7 @@ import {
   Mail,
   Package,
   Palette,
+  Receipt,
   RefreshCw,
   Truck,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ interface CollectorAccountPageProps {
     phone: string;
     shippingAddress: string;
   }) => Promise<void>;
+  onViewReceipt?: (order: Order) => void;
+  onOpenProduct?: (productId: string) => void;
 }
 
 export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
@@ -46,6 +49,8 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
   onGoToAuth,
   onCancelOrder,
   onUpdateProfile,
+  onViewReceipt,
+  onOpenProduct,
 }) => {
   const apiEnabled = userProfile?.apiAccessEnabled === true;
 
@@ -268,9 +273,19 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                             />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-[#23141D] truncate">
-                              {item.title}
-                            </p>
+                            {onOpenProduct && item.productId && !item.isCustom ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProduct(item.productId)}
+                                className="text-sm font-medium text-[#5E2347] hover:underline truncate block text-left max-w-full"
+                              >
+                                {item.title}
+                              </button>
+                            ) : (
+                              <p className="text-sm font-medium text-[#23141D] truncate">
+                                {item.title}
+                              </p>
+                            )}
                             <p className="text-xs text-[#6E5863]">
                               Qty {item.quantity} · {formatCurrency(item.price)}
                             </p>
@@ -279,9 +294,21 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                       ))}
                     </div>
 
-                    <div className="pt-3 border-t border-[#E6D9D5] text-xs text-[#6E5863] flex flex-wrap justify-between gap-2">
+                    <div className="pt-3 border-t border-[#E6D9D5] text-xs text-[#6E5863] flex flex-wrap items-center justify-between gap-2">
                       <span>Ship to: {order.shippingAddress}</span>
-                      <span>Receipt email: {order.customerEmail}</span>
+                      <div className="flex items-center gap-3">
+                        <span>Receipt email: {order.customerEmail}</span>
+                        {onViewReceipt && (
+                          <button
+                            type="button"
+                            onClick={() => onViewReceipt(order)}
+                            className="inline-flex items-center gap-1 font-medium text-[#5E2347] hover:underline"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                            Purchase Receipt
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -466,9 +493,19 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                               />
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium text-[#23141D] truncate">
-                                {item.title}
-                              </p>
+                              {onOpenProduct && item.productId && !item.isCustom ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProduct(item.productId)}
+                                  className="text-sm font-medium text-[#5E2347] hover:underline truncate block text-left max-w-full"
+                                >
+                                  {item.title}
+                                </button>
+                              ) : (
+                                <p className="text-sm font-medium text-[#23141D] truncate">
+                                  {item.title}
+                                </p>
+                              )}
                               <p className="text-xs text-[#6E5863]">
                                 Qty {item.quantity} · {formatCurrency(item.price)}
                               </p>
@@ -516,15 +553,27 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                               : `Ship to: ${order.shippingAddress}`}
                           </span>
                         </div>
-                        {order.status === 'Pending Review' && (
-                          <button
-                            type="button"
-                            onClick={() => onCancelOrder(order.id)}
-                            className="text-[#9B3B4E] hover:underline font-medium shrink-0"
-                          >
-                            Cancel Order
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3 shrink-0">
+                          {onViewReceipt && (
+                            <button
+                              type="button"
+                              onClick={() => onViewReceipt(order)}
+                              className="inline-flex items-center gap-1 text-[#5E2347] hover:underline font-medium"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              Purchase Receipt
+                            </button>
+                          )}
+                          {order.status === 'Pending Review' && (
+                            <button
+                              type="button"
+                              onClick={() => onCancelOrder(order.id)}
+                              className="text-[#9B3B4E] hover:underline font-medium"
+                            >
+                              Cancel Order
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -640,7 +689,7 @@ export const CollectorAccountPage: React.FC<CollectorAccountPageProps> = ({
                         </div>
                         <iframe
                           title="Studio Email Preview"
-                          sandbox=""
+                          sandbox="allow-same-origin"
                           srcDoc={selectedEmail.htmlBody}
                           className="w-full h-[500px] rounded-xl border border-[#E6D9D5] bg-[#FAF7F5]"
                         />

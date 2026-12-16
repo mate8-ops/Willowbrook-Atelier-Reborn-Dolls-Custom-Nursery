@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Check, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Receipt } from 'lucide-react';
 import { CustomDollSpecs, Order, Product } from '../types';
 import { formatCurrency } from '../utils/imageHelpers';
 import { STUDIO_ASSETS } from '../data/seedDolls';
@@ -15,6 +15,7 @@ interface CustomOrderStudioProps {
   onBack?: () => void;
   onGoToAuth: (mode?: 'login' | 'register') => void;
   onViewMyOrders?: () => void;
+  onViewReceipt?: (order: Order) => void;
   onSubmitCustomOrder: (payload: {
     customerName: string;
     customerEmail: string;
@@ -64,6 +65,7 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
   onBack,
   onGoToAuth,
   onViewMyOrders,
+  onViewReceipt,
   onSubmitCustomOrder,
 }) => {
   const [selectedSculpt, setSelectedSculpt] = useState(SCULPT_PRESETS[0].name);
@@ -237,11 +239,21 @@ export const CustomOrderStudio: React.FC<CustomOrderStudioProps> = ({
               You can monitor painting and rooting milestones from My Orders.
             </p>
             <div className="flex flex-wrap gap-2.5">
+              {onViewReceipt && (
+                <button
+                  type="button"
+                  onClick={() => onViewReceipt(submittedOrder)}
+                  className="btn-shine px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Receipt className="w-3.5 h-3.5 text-[#E7C896]" />
+                  View Purchase Receipt
+                </button>
+              )}
               {onViewMyOrders && (
                 <button
                   type="button"
                   onClick={onViewMyOrders}
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[#5E2347] text-white hover:bg-[#471835] transition-colors"
+                  className="px-4 py-2 rounded-lg text-xs font-medium border border-[#5E2347] text-[#5E2347] bg-white hover:bg-[#FAF3F5] transition-colors"
                 >
                   Track Commission Status
                 </button>

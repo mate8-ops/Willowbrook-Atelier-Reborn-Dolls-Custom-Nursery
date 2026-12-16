@@ -68,7 +68,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [coaPreviewOpen, setCoaPreviewOpen] = useState(false);
 
   const productReviews = reviews.filter(
     (r) => r.targetType === 'product' && r.productId === product.id
@@ -83,7 +82,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     setQuantity(1);
     setAddedFeedback(false);
     setLightboxOpen(false);
-    setCoaPreviewOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product.id]);
 
@@ -216,13 +214,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <p className="text-sm font-medium text-[#23141D] mt-1">
                   Signed Certificate of Authenticity
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setCoaPreviewOpen(true)}
-                  className="mt-1.5 text-[11px] font-medium text-[#5E2347] hover:underline underline-offset-2"
-                >
-                  Preview Sample Certificate
-                </button>
               </div>
               <div className="bg-white border border-[#E6D9D5] rounded-xl p-4">
                 <p className="text-xs font-medium text-[#B88B4A]">Safety &amp; Craft</p>
@@ -282,8 +273,12 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   {formatCurrency(product.price)}
                 </span>
               </div>
-              <span className="text-xs font-medium text-[#5E2347]">
-                {product.stock > 0 ? `${product.stock} Ready to Adopt` : 'Waitlist / Custom Order'}
+              <span
+                className={`text-xs font-medium ${
+                  product.stock > 0 ? 'text-[#5E2347]' : 'text-[#9E7334]'
+                }`}
+              >
+                {product.stock > 0 ? `${product.stock} Ready to Adopt` : 'Sold Out · Adopted'}
               </span>
             </div>
 
@@ -387,7 +382,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 ) : product.stock > 0 ? (
                   `Adopt This Doll — ${formatCurrency(product.price * quantity)}`
                 ) : (
-                  'Currently Adopted Out'
+                  'Sold Out · Already Adopted'
                 )}
               </motion.button>
 
@@ -397,7 +392,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 className="w-full py-2.5 px-4 rounded-lg text-xs sm:text-sm font-medium border border-[#E6D9D5] bg-[#FAF7F5] text-[#23141D] hover:bg-[#F4ECE9] transition-colors flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#B88B4A]" />
-                Order Custom Version of This Sculpt
+                {product.stock > 0
+                  ? 'Order Custom Version of This Sculpt'
+                  : 'Commission a New Custom Version of This Sculpt'}
               </button>
             </div>
           </div>
@@ -510,48 +507,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 className="max-h-[85vh] w-auto block object-contain select-none"
               />
               <WatermarkOverlay settings={watermarkSettings} studioName={studioName} />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Numbered Certificate of Authenticity Preview Modal */}
-      {coaPreviewOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setCoaPreviewOpen(false)}
-        >
-          <div
-            className="max-w-3xl w-full bg-[#FAF7F5] border border-[#E6D9D5] rounded-2xl overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-3.5 bg-white border-b border-[#E6D9D5] flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-medium uppercase tracking-widest text-[#B88B4A]">
-                  Numbered Edition Provenance
-                </p>
-                <h3 className="font-display text-lg font-semibold text-[#23141D]">
-                  Certificate of Authenticity
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCoaPreviewOpen(false)}
-                aria-label="Close certificate preview"
-                className="w-9 h-9 rounded-lg border border-[#E6D9D5] flex items-center justify-center text-[#23141D] hover:bg-[#F4ECE9]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 sm:p-6 flex items-center justify-center bg-[#F4ECE9]">
-              <img
-                src="/src/assets/images/nursery_coa_certificate_v2_1797292206448.jpg"
-                alt="Numbered Willowbrook Nursery Certificate of Authenticity sample"
-                referrerPolicy="no-referrer"
-                className="w-full max-h-[72vh] object-contain rounded-xl shadow-md border border-[#E6D9D5]"
-              />
             </div>
           </div>
         </div>

@@ -6,6 +6,9 @@ export const DEFAULT_EMAIL_DESIGN: Omit<EmailDesignSettings, 'updatedBy' | 'upda
   signatureLine: 'With tender studio care, The Willowbrook Nursery Team',
   footerNotice:
     'Insured Worldwide Courier · Signed Certificate of Authenticity Included With Every Reborn Doll',
+  noreplyName: 'Willowbrook Nursery',
+  noreplyEmail: 'noreply@willowbrooknursery.com',
+  replyToEmail: '',
   autoSendCartAdd: true,
   autoSendCustomDoll: true,
   autoSendAdoptDoll: true,
@@ -22,16 +25,47 @@ export function escapeHtml(input: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+export function resolveEmailImageUrl(rawUrl?: string, siteOrigin?: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('cid:')
+  ) {
+    return trimmed;
+  }
+  const cleanOrigin = (
+    siteOrigin ||
+    (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '')
+  ).replace(/\/$/, '');
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return cleanOrigin ? `${cleanOrigin}${normalizedPath}` : normalizedPath;
+}
+
+export interface EmailProductShowcaseItem {
+  id?: string;
+  title: string;
+  subtitle?: string;
+  price?: string;
+  imageUrl?: string;
+  url?: string;
+}
+
 export interface EmailTemplatePayload {
   eventType: EmailEventType;
   recipientName: string;
   design?: Partial<Omit<EmailDesignSettings, 'updatedBy' | 'updatedAt'>>;
   studioName?: string;
   contactEmail?: string;
+  siteOrigin?: string;
   // Event-specific details
   itemTitle?: string;
   itemPrice?: string;
   itemSubtitle?: string;
+  itemImageUrl?: string;
+  itemProducts?: EmailProductShowcaseItem[];
   orderNumber?: string;
   totalAmount?: string;
   shippingAddress?: string;
@@ -40,6 +74,87 @@ export interface EmailTemplatePayload {
   discountCode?: string;
   discountLabel?: string;
   discountDescription?: string;
+  // Certificate, Receipt, External & Newsletter fields
+  customSubject?: string;
+  customMessage?: string;
+  certificateSerial?: string;
+  receiptHtmlBlock?: string;
+  productLinkUrl?: string;
+  newsletterHeadline?: string;
+  newsletterSummary?: string;
+  featuredDolls?: Array<{
+    id: string;
+    title: string;
+    price: string;
+    subtitle: string;
+    url: string;
+    imageUrl?: string;
+  }>;
+}
+
+function buildProductCardsHtml(
+  items: EmailProductShowcaseItem[],
+  heading: string,
+  siteOrigin?: string
+): string {
+  const validItems = items.filter((item) => item && item.title);
+  if (validItems.length === 0) return '';
+
+  return `
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0;border:1px solid #E6D9D5;border-radius:12px;background-color:#FAF7F5;overflow:hidden;">
+      <tr>
+        <td style="padding:12px 16px;background-color:#F4ECE9;border-bottom:1px solid #E6D9D5;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#9E7334;">
+          ${escapeHtml(heading)}
+        </td>
+      </tr>
+      ${validItems
+        .map((item, idx) => {
+          const resolvedImg = resolveEmailImageUrl(item.imageUrl, siteOrigin);
+          const safeHref = item.url ? escapeHtml(item.url) : '';
+          const thumbHtml = resolvedImg
+            ? `<td style="width:92px;vertical-align:top;padding-right:14px;">
+                ${
+                  safeHref
+                    ? `<a href="${safeHref}" style="display:block;text-decoration:none;"><img src="${escapeHtml(resolvedImg)}" width="88" height="104" alt="${escapeHtml(item.title)}" style="display:block;width:88px;height:104px;object-fit:cover;border-radius:10px;border:1px solid #E6D9D5;background-color:#F4ECE9;" /></a>`
+                    : `<img src="${escapeHtml(resolvedImg)}" width="88" height="104" alt="${escapeHtml(item.title)}" style="display:block;width:88px;height:104px;object-fit:cover;border-radius:10px;border:1px solid #E6D9D5;background-color:#F4ECE9;" />`
+                }
+              </td>`
+            : '';
+
+          return `
+        <tr>
+          <td style="padding:14px 16px;${idx > 0 ? 'border-top:1px solid #E6D9D5;' : ''}">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+              <tr>
+                ${thumbHtml}
+                <td style="vertical-align:middle;">
+                  <p style="margin:0 0 4px 0;font-family:Georgia,'Times New Roman',serif;font-size:16px;font-weight:700;line-height:1.25;color:#23141D;">${escapeHtml(item.title)}</p>
+                  ${
+                    item.subtitle
+                      ? `<p style="margin:0 0 6px 0;font-size:12px;line-height:1.4;color:#6E5863;">${escapeHtml(item.subtitle)}</p>`
+                      : ''
+                  }
+                  ${
+                    item.price
+                      ? `<p style="margin:0;font-size:14px;font-weight:700;color:#5E2347;">${escapeHtml(item.price)}</p>`
+                      : ''
+                  }
+                </td>
+                ${
+                  safeHref
+                    ? `<td style="vertical-align:middle;text-align:right;white-space:nowrap;padding-left:12px;">
+                        <a href="${safeHref}" style="display:inline-block;padding:8px 14px;background-color:#5E2347;color:#FFFFFF;text-decoration:none;border-radius:7px;font-size:12px;font-weight:600;">View Product</a>
+                      </td>`
+                    : ''
+                }
+              </tr>
+            </table>
+          </td>
+        </tr>`;
+        })
+        .join('')}
+    </table>
+  `;
 }
 
 export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
@@ -74,6 +189,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
   let bodyParagraphs: string[] = [];
   let highlightRows: Array<{ label: string; value: string }> = [];
   let promoBoxHtml = '';
+  let extraBlockHtml = '';
 
   if (payload.eventType === 'cart-add') {
     const item = escapeHtml(payload.itemTitle || 'Hand-Finished Reborn Doll');
@@ -92,6 +208,21 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
       { label: 'Edition & Fit', value: sub },
       ...(price ? [{ label: 'Studio Price', value: price }] : []),
     ];
+    if (payload.itemImageUrl || (payload.itemProducts && payload.itemProducts.length > 0)) {
+      const showcase =
+        payload.itemProducts && payload.itemProducts.length > 0
+          ? payload.itemProducts
+          : [
+              {
+                title: payload.itemTitle || 'Hand-Finished Reborn Doll',
+                subtitle: payload.itemSubtitle,
+                price: payload.itemPrice,
+                imageUrl: payload.itemImageUrl,
+                url: payload.productLinkUrl,
+              },
+            ];
+      extraBlockHtml += buildProductCardsHtml(showcase, 'Saved In Your Adoption Bag', payload.siteOrigin);
+    }
   } else if (payload.eventType === 'custom-doll') {
     const orderNo = escapeHtml(payload.orderNumber || 'WBC-CUSTOM');
     const total = escapeHtml(payload.totalAmount || '');
@@ -100,7 +231,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
     subject = `Your Custom Reborn Commission ${orderNo} — ${rawStudioName}`;
     previewText = `Our artists have received your custom reborn commission ${orderNo}.`;
     bodyParagraphs = [
-      `How wonderful—our sculpting bench has received your custom reborn build request (<strong>${orderNo}</strong>). Our lead artists will review your complexion, hair rooting, eye glass, and weighted poise selections before layering translucent pigments.`,
+      `Our sculpting bench has received your custom reborn build request (<strong>${orderNo}</strong>). Our lead artists will review your complexion, hair rooting, eye glass, and weighted poise selections before layering translucent pigments.`,
       'You can follow every stage from Sculpting & Painting to Quality Check directly inside your Collector Account.',
     ];
     highlightRows = [
@@ -111,6 +242,21 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
         value: escapeHtml(line),
       })),
     ];
+    if (payload.itemImageUrl || (payload.itemProducts && payload.itemProducts.length > 0)) {
+      const showcase =
+        payload.itemProducts && payload.itemProducts.length > 0
+          ? payload.itemProducts
+          : [
+              {
+                title: payload.itemTitle || `Custom Commission ${payload.orderNumber || ''}`.trim(),
+                subtitle: payload.customSpecsSummary?.[0] || 'Bespoke Nursery Build',
+                price: payload.totalAmount,
+                imageUrl: payload.itemImageUrl,
+                url: payload.productLinkUrl,
+              },
+            ];
+      extraBlockHtml += buildProductCardsHtml(showcase, 'Commission Reference Doll', payload.siteOrigin);
+    }
   } else if (payload.eventType === 'adopt-doll') {
     const orderNo = escapeHtml(payload.orderNumber || 'WB-ORDER');
     const total = escapeHtml(payload.totalAmount || '');
@@ -132,6 +278,9 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
       ...(total ? [{ label: 'Total Paid', value: total }] : []),
       { label: 'Delivery Destination', value: addr },
     ];
+    if (payload.itemProducts && payload.itemProducts.length > 0) {
+      extraBlockHtml += buildProductCardsHtml(payload.itemProducts, 'Adopted Doll(s)', payload.siteOrigin);
+    }
   } else if (payload.eventType === 'accessories-purchase') {
     const orderNo = escapeHtml(payload.orderNumber || 'WB-WARDROBE');
     const total = escapeHtml(payload.totalAmount || '');
@@ -152,6 +301,159 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
       ...(total ? [{ label: 'Total Paid', value: total }] : []),
       { label: 'Shipping To', value: addr },
     ];
+    if (payload.itemProducts && payload.itemProducts.length > 0) {
+      extraBlockHtml += buildProductCardsHtml(
+        payload.itemProducts,
+        'Wardrobe & Accessories Ordered',
+        payload.siteOrigin
+      );
+    }
+  } else if (payload.eventType === 'certificate-receipt') {
+    const item = escapeHtml(payload.itemTitle || 'Collector Reborn Doll');
+    const serial = escapeHtml(payload.certificateSerial || 'WBA-2026');
+    const orderNo = escapeHtml(payload.orderNumber || '');
+    badgeLabel = 'Provenance & Store Receipt';
+    headline = `Your Doll Provenance, Certificate & Receipt`;
+    subject =
+      payload.customSubject?.trim() ||
+      `Certificate ${payload.certificateSerial || ''} & Store Receipt — ${payload.itemTitle || rawStudioName}`;
+    previewText = `Includes your signed Certificate (${serial}) and store purchase receipt from ${rawStudioName}.`;
+    bodyParagraphs = [
+      `We are delighted to enclose your official nursery documentation for <strong>${item}</strong>${
+        orderNo ? ` (Order <strong>${orderNo}</strong>)` : ''
+      }.`,
+      ...(payload.customMessage?.trim()
+        ? payload.customMessage
+            .trim()
+            .split(/\n+/)
+            .map((p) => escapeHtml(p))
+        : [
+            `Your numbered Certificate of Authenticity (<strong>${serial}</strong>) is attached directly to this email as a print-ready image alongside your store-linked purchase receipt below.`,
+          ]),
+    ];
+
+    const dollProducts: EmailProductShowcaseItem[] =
+      payload.itemProducts && payload.itemProducts.length > 0
+        ? payload.itemProducts
+        : payload.itemImageUrl || payload.itemTitle
+        ? [
+            {
+              title: payload.itemTitle || 'Collector Reborn Doll',
+              subtitle: payload.itemSubtitle,
+              price: payload.itemPrice,
+              imageUrl: payload.itemImageUrl,
+              url: payload.productLinkUrl,
+            },
+          ]
+        : [];
+    if (dollProducts.length > 0) {
+      extraBlockHtml += buildProductCardsHtml(dollProducts, 'Featured Doll Edition', payload.siteOrigin);
+    }
+
+    highlightRows = [
+      { label: 'Doll Edition', value: item },
+      ...(payload.itemSubtitle ? [{ label: 'Specifications', value: escapeHtml(payload.itemSubtitle) }] : []),
+      { label: 'Certificate Number', value: serial },
+      ...(payload.itemPrice ? [{ label: 'Store Price', value: escapeHtml(payload.itemPrice) }] : []),
+    ];
+    if (payload.receiptHtmlBlock) {
+      extraBlockHtml += payload.receiptHtmlBlock;
+    }
+    if (payload.productLinkUrl) {
+      const safeHref = escapeHtml(payload.productLinkUrl);
+      extraBlockHtml += `
+        <div style="margin:18px 0;text-align:center;">
+          <a href="${safeHref}" style="display:inline-block;padding:10px 22px;background-color:#5E2347;color:#FFFFFF;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">View Doll Listing in Store</a>
+        </div>
+      `;
+    }
+  } else if (payload.eventType === 'external-message') {
+    const customSub = (payload.customSubject || `${rawStudioName} — Nursery Message`).trim();
+    badgeLabel = 'Direct Studio Correspondence';
+    headline = escapeHtml(customSub);
+    subject = customSub;
+    previewText = (payload.customMessage || `A personal note from ${rawStudioName}.`)
+      .trim()
+      .slice(0, 140);
+    bodyParagraphs = (payload.customMessage || '')
+      .trim()
+      .split(/\n+/)
+      .filter(Boolean)
+      .map((p) => escapeHtml(p));
+    if (bodyParagraphs.length === 0) {
+      bodyParagraphs = [
+        `Thank you for staying connected with <strong>${studioName}</strong>. Please find your requested studio details below.`,
+      ];
+    }
+    if (payload.certificateSerial || payload.itemTitle) {
+      highlightRows = [
+        ...(payload.itemTitle ? [{ label: 'Featured Doll', value: escapeHtml(payload.itemTitle) }] : []),
+        ...(payload.certificateSerial
+          ? [{ label: 'Certificate Reference', value: escapeHtml(payload.certificateSerial) }]
+          : []),
+      ];
+    }
+
+    const showcaseList: EmailProductShowcaseItem[] =
+      payload.featuredDolls && payload.featuredDolls.length > 0
+        ? payload.featuredDolls
+        : payload.itemProducts && payload.itemProducts.length > 0
+        ? payload.itemProducts
+        : payload.itemImageUrl && payload.itemTitle
+        ? [
+            {
+              title: payload.itemTitle,
+              subtitle: payload.itemSubtitle,
+              price: payload.itemPrice,
+              imageUrl: payload.itemImageUrl,
+              url: payload.productLinkUrl,
+            },
+          ]
+        : [];
+    if (showcaseList.length > 0) {
+      extraBlockHtml += buildProductCardsHtml(
+        showcaseList,
+        showcaseList.length > 1 ? 'Featured Store Dolls' : 'Featured Doll',
+        payload.siteOrigin
+      );
+    }
+
+    if (payload.receiptHtmlBlock) {
+      extraBlockHtml += payload.receiptHtmlBlock;
+    }
+    if (payload.productLinkUrl && showcaseList.length === 0) {
+      const safeHref = escapeHtml(payload.productLinkUrl);
+      extraBlockHtml += `
+        <div style="margin:18px 0;text-align:center;">
+          <a href="${safeHref}" style="display:inline-block;padding:10px 22px;background-color:#5E2347;color:#FFFFFF;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Browse Product in Store</a>
+        </div>
+      `;
+    }
+  } else if (payload.eventType === 'newsletter') {
+    const newsHead = (payload.newsletterHeadline || `${rawStudioName} Nursery Dispatch`).trim();
+    badgeLabel = 'Nursery Newsletter';
+    headline = escapeHtml(newsHead);
+    subject = (payload.customSubject || newsHead).trim();
+    previewText = (payload.newsletterSummary || `New reborn arrivals & collector announcements from ${rawStudioName}.`)
+      .trim()
+      .slice(0, 160);
+    bodyParagraphs = (payload.newsletterSummary || '')
+      .trim()
+      .split(/\n+/)
+      .filter(Boolean)
+      .map((p) => escapeHtml(p));
+    if (bodyParagraphs.length === 0) {
+      bodyParagraphs = [
+        'Welcome to our latest nursery dispatch featuring newly finished full-body silicone newborns, heirloom toddlers, and ready-to-adopt keepsake editions.',
+      ];
+    }
+    if (payload.featuredDolls && payload.featuredDolls.length > 0) {
+      extraBlockHtml = buildProductCardsHtml(
+        payload.featuredDolls,
+        'Featured Nursery Releases',
+        payload.siteOrigin
+      );
+    }
   } else {
     // discount
     const code = escapeHtml(payload.discountCode || 'NURSERYVIP');
@@ -179,6 +481,13 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
         </tr>
       </table>
     `;
+    if (payload.itemProducts && payload.itemProducts.length > 0) {
+      extraBlockHtml += buildProductCardsHtml(
+        payload.itemProducts,
+        'Ready-to-Adopt Collector Dolls',
+        payload.siteOrigin
+      );
+    }
   }
 
   const rowsHtml =
@@ -206,7 +515,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-  <title>${subject}</title>
+  <title>${escapeHtml(subject)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#FAF7F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#23141D;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(previewText)}</div>
@@ -236,6 +545,7 @@ export function buildBrandedEmailHtml(payload: EmailTemplatePayload): {
                 .join('')}
               ${promoBoxHtml}
               ${rowsHtml}
+              ${extraBlockHtml}
               <p style="margin:20px 0 0 0;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:15px;color:#5E2347;">${signature}</p>
             </td>
           </tr>

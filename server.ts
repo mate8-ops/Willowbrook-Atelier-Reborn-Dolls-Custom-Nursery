@@ -831,7 +831,7 @@ function resolveRequestOrigin(req: Request): string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -1211,8 +1211,272 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // Branded Email Dispatch Endpoint (Resend HTTPS + Outbox Archival Support)
+  // Branded Email & Bulk Newsletter Dispatch (Resend HTTPS + Noreply Setup + Outbox Archive)
   // ---------------------------------------------------------------------------
+  async function resolveWebsiteNoreplyConfig(): Promise<{
+    studioName: string;
+    noreplyName: string;
+    noreplyEmail: string;
+    replyToEmail: string;
+  }> {
+    const studioName = await resolveLiveStudioName();
+    let noreplyName = studioName.replace(/[<>"]/g, '').trim() || DEFAULT_STUDIO_NAME;
+    let noreplyEmail = 'noreply@willowbrooknursery.com';
+    let replyToEmail = '';
+
+    try {
+      const emailDesignDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(
+        firebaseConfig.firestoreDatabaseId
+      )}/documents/settings/emailDesign`;
+      const resp = await fetch(emailDesignDocUrl, {
+        method: 'GET',
+        signal: AbortSignal.timeout(4000),
+      });
+      if (resp.ok) {
+        const json = (await resp.json()) as {
+          fields?: {
+            noreplyName?: { stringValue?: string };
+            noreplyEmail?: { stringValue?: string };
+            replyToEmail?: { stringValue?: string };
+          };
+        };
+        const cfgName = json.fields?.noreplyName?.stringValue?.replace(/[<>"]/g, '').trim();
+        const cfgEmail = json.fields?.noreplyEmail?.stringValue?.trim().toLowerCase();
+        const cfgReply = json.fields?.replyToEmail?.stringValue?.trim().toLowerCase();
+        if (cfgName) noreplyName = cfgName;
+        if (cfgEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfgEmail)) noreplyEmail = cfgEmail;
+        if (cfgReply && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfgReply)) replyToEmail = cfgReply;
+      }
+    } catch {
+      // Fallback safely
+    }
+
+    return { studioName, noreplyName, noreplyEmail, replyToEmail };
+  }
+
+  async function resolveProductPrimaryImage(productId: string): Promise<string | null> {
+    const cleanId = String(productId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!cleanId) return null;
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(
+        firebaseConfig.firestoreDatabaseId
+      )}/documents/products/${encodeURIComponent(cleanId)}?key=${encodeURIComponent(
+        firebaseConfig.apiKey
+      )}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      if (resp.ok) {
+        const docJson = (await resp.json()) as {
+          fields?: { images?: Record<string, unknown> };
+        };
+        const imgs = decodeFirestoreValue(docJson.fields?.images);
+        if (Array.isArray(imgs) && typeof imgs[0] === 'string' && imgs[0].trim()) {
+          return imgs[0].trim();
+        }
+      }
+    } catch {
+      // Fallback to seed catalog
+    }
+    const seedList = loadSeedCatalogFallback();
+    const matched = seedList.find((item) => item.id === cleanId);
+    const seedImgs = matched && Array.isArray(matched.images) ? matched.images : [];
+    return typeof seedImgs[0] === 'string' ? seedImgs[0].trim() : null;
+  }
+
+  function decodeDataUriImage(dataUri: string): {
+    contentBase64: string;
+    mimeType: string;
+    ext: string;
+  } | null {
+    const m = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+      dataUri.trim()
+    );
+    if (!m) return null;
+    const mimeType = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+    const ext =
+      mimeType === 'image/png'
+        ? 'png'
+        : mimeType === 'image/webp'
+        ? 'webp'
+        : mimeType === 'image/gif'
+        ? 'gif'
+        : 'jpg';
+    return { contentBase64: m[2], mimeType, ext };
+  }
+
+  async function resolveLocalEmailImageAsset(rawSrc: string): Promise<{
+    contentBase64: string;
+    mimeType: string;
+    ext: string;
+  } | null> {
+    const trimmed = rawSrc.trim();
+    if (!trimmed) return null;
+
+    if (trimmed.startsWith('data:image/')) {
+      return decodeDataUriImage(trimmed);
+    }
+
+    let pathname = trimmed;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        pathname = new URL(trimmed).pathname;
+      } catch {
+        return null;
+      }
+    }
+
+    if (pathname.startsWith('/api/public/product-image/')) {
+      const pid = decodeURIComponent(
+        pathname.slice('/api/public/product-image/'.length).split('?')[0] || ''
+      );
+      const resolvedUrl = await resolveProductPrimaryImage(pid);
+      if (!resolvedUrl || resolvedUrl.startsWith('/api/public/product-image/')) return null;
+      return resolveLocalEmailImageAsset(resolvedUrl);
+    }
+
+    const readSafeImageFile = (baseDir: string, relPart: string) => {
+      const cleanRel = decodeURIComponent(relPart.split('?')[0] || '').replace(/^\/+/, '');
+      const fullPath = path.resolve(baseDir, cleanRel);
+      if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) return null;
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size > 6_000_000) return null;
+      const extLower = path.extname(fullPath).toLowerCase().replace('.', '');
+      const mimeType =
+        extLower === 'png'
+          ? 'image/png'
+          : extLower === 'webp'
+          ? 'image/webp'
+          : extLower === 'gif'
+          ? 'image/gif'
+          : 'image/jpeg';
+      const contentBase64 = fs.readFileSync(fullPath).toString('base64');
+      return { contentBase64, mimeType, ext: extLower || 'jpg' };
+    };
+
+    if (pathname.startsWith('/src/assets/')) {
+      const assetsDir = path.resolve(process.cwd(), 'src', 'assets');
+      return readSafeImageFile(assetsDir, pathname.slice('/src/assets/'.length));
+    }
+
+    if (pathname.startsWith('/assets/imported/')) {
+      return readSafeImageFile(IMPORT_DIR, pathname.slice('/assets/imported/'.length));
+    }
+
+    return null;
+  }
+
+  async function embedInlineImagesForResend(htmlBody: string): Promise<{
+    html: string;
+    inlineAttachments: Array<{ filename: string; content: string; content_id: string }>;
+  }> {
+    const imgSrcMatches = Array.from(htmlBody.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/gi));
+    if (imgSrcMatches.length === 0) {
+      return { html: htmlBody, inlineAttachments: [] };
+    }
+
+    const srcToCid = new Map<string, string>();
+    const inlineAttachments: Array<{ filename: string; content: string; content_id: string }> = [];
+    let counter = 0;
+
+    for (const match of imgSrcMatches) {
+      const rawSrc = match[1].replace(/&amp;/g, '&');
+      if (srcToCid.has(rawSrc) || inlineAttachments.length >= 10) continue;
+      const asset = await resolveLocalEmailImageAsset(rawSrc);
+      if (!asset) continue;
+      counter += 1;
+      const cid = `nursery-prod-${counter}`;
+      srcToCid.set(rawSrc, cid);
+      inlineAttachments.push({
+        filename: `product-${counter}.${asset.ext}`,
+        content: asset.contentBase64,
+        content_id: cid,
+      });
+    }
+
+    if (srcToCid.size === 0) {
+      return { html: htmlBody, inlineAttachments: [] };
+    }
+
+    const replacedHtml = htmlBody.replace(
+      /(<img\b[^>]*\bsrc=")([^"]+)(")/gi,
+      (full, prefix, rawSrcAttr, suffix) => {
+        const normalized = String(rawSrcAttr).replace(/&amp;/g, '&');
+        const cid = srcToCid.get(normalized);
+        return cid ? `${prefix}cid:${cid}${suffix}` : full;
+      }
+    );
+
+    return { html: replacedHtml, inlineAttachments };
+  }
+
+  async function dispatchSingleEmailViaResend(params: {
+    toEmail: string;
+    subject: string;
+    htmlBody: string;
+    fromName: string;
+    fromEmail: string;
+    replyTo?: string;
+    attachments?: Array<{ filename: string; content: string }>;
+  }): Promise<{ provider: string; senderUsed: string }> {
+    const resendKey = process.env.RESEND_API_KEY;
+    const safeName = params.fromName.replace(/[<>"]/g, '').trim() || DEFAULT_STUDIO_NAME;
+    const preferredFrom =
+      process.env.RESEND_FROM_EMAIL || `${safeName} <${params.fromEmail}>`;
+
+    if (!resendKey || !resendKey.startsWith('re_')) {
+      return {
+        provider: `Website Noreply Archive (${safeName} <${params.fromEmail}>)`,
+        senderUsed: `${safeName} <${params.fromEmail}>`,
+      };
+    }
+
+    const embedded = await embedInlineImagesForResend(params.htmlBody);
+    const mergedAttachments: Array<{ filename: string; content: string; content_id?: string }> = [
+      ...(params.attachments || []),
+      ...embedded.inlineAttachments,
+    ];
+
+    const sendWithSender = async (fromAddr: string) =>
+      fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [params.toEmail],
+          subject: params.subject,
+          html: embedded.html,
+          ...(params.replyTo ? { reply_to: params.replyTo } : {}),
+          ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+    const firstAttempt = await sendWithSender(preferredFrom);
+    if (firstAttempt.ok) {
+      return { provider: 'Resend Live Delivery', senderUsed: preferredFrom };
+    }
+
+    // Fallback to onboarding@resend.dev if custom domain isn't verified on Resend yet
+    const fallbackFrom = `${safeName} <onboarding@resend.dev>`;
+    if (preferredFrom !== fallbackFrom) {
+      const retryAttempt = await sendWithSender(fallbackFrom);
+      if (retryAttempt.ok) {
+        return { provider: 'Resend Live Delivery', senderUsed: fallbackFrom };
+      }
+    }
+
+    return {
+      provider: `Website Noreply Archive (${safeName} <${params.fromEmail}>)`,
+      senderUsed: `${safeName} <${params.fromEmail}>`,
+    };
+  }
+
   app.post('/api/emails/send', verifyVerifiedUserRequest, async (req: Request, res: Response) => {
     try {
       const caller = res.locals.authUser as { uid: string; email: string; isAdmin: boolean };
@@ -1220,6 +1484,9 @@ async function startServer() {
         recipientEmail?: unknown;
         subject?: unknown;
         htmlBody?: unknown;
+        fromName?: unknown;
+        fromEmail?: unknown;
+        replyTo?: unknown;
       };
       const recipientEmail =
         typeof body.recipientEmail === 'string' ? body.recipientEmail.trim().toLowerCase() : '';
@@ -1236,36 +1503,133 @@ async function startServer() {
         return;
       }
 
-      const resendKey = process.env.RESEND_API_KEY;
-      const studioName = await resolveLiveStudioName();
-      const safeSenderName = studioName.replace(/[<>"]/g, '').trim() || DEFAULT_STUDIO_NAME;
-      const fromAddress = process.env.RESEND_FROM_EMAIL || `${safeSenderName} <onboarding@resend.dev>`;
+      const cfg = await resolveWebsiteNoreplyConfig();
+      const fromName =
+        typeof body.fromName === 'string' && body.fromName.trim()
+          ? body.fromName.trim().slice(0, 80)
+          : cfg.noreplyName;
+      const fromEmail =
+        typeof body.fromEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.fromEmail.trim())
+          ? body.fromEmail.trim().toLowerCase()
+          : cfg.noreplyEmail;
+      const replyTo =
+        typeof body.replyTo === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.replyTo.trim())
+          ? body.replyTo.trim().toLowerCase()
+          : cfg.replyToEmail || undefined;
 
-      if (resendKey && resendKey.startsWith('re_')) {
-        const sendResp = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${resendKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromAddress,
-            to: [recipientEmail],
-            subject,
-            html: htmlBody,
-          }),
-          signal: AbortSignal.timeout(9000),
-        });
-        if (sendResp.ok) {
-          res.json({ ok: true, provider: 'Resend Live Delivery' });
-          return;
-        }
-      }
+      const sent = await dispatchSingleEmailViaResend({
+        toEmail: recipientEmail,
+        subject,
+        htmlBody,
+        fromName,
+        fromEmail,
+        replyTo,
+      });
 
-      res.json({ ok: true, provider: 'Studio Outbox Archive' });
+      res.json({ ok: true, provider: sent.provider, senderAddress: sent.senderUsed });
     } catch (err) {
       console.error('Email dispatch error:', err);
       res.status(500).json({ error: 'Unable to dispatch studio email.' });
+    }
+  });
+
+  app.post('/api/admin/emails/bulk', verifyAdminRequest, async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        recipients?: unknown;
+        subject?: unknown;
+        htmlBody?: unknown;
+        fromName?: unknown;
+        fromEmail?: unknown;
+        replyTo?: unknown;
+        attachments?: unknown;
+      };
+
+      const rawRecipients = Array.isArray(body.recipients) ? body.recipients.slice(0, 100) : [];
+      const recipients = rawRecipients
+        .map((r) => {
+          const obj = (r || {}) as { email?: unknown; name?: unknown; userId?: unknown };
+          const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+          const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 120) : 'Collector';
+          const userId = typeof obj.userId === 'string' ? obj.userId.trim().slice(0, 128) : 'external';
+          return { email, name, userId };
+        })
+        .filter((r) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email));
+
+      const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 180) : '';
+      const htmlBody = typeof body.htmlBody === 'string' ? body.htmlBody.slice(0, 40000) : '';
+
+      if (recipients.length === 0 || !subject || htmlBody.length < 20) {
+        res.status(400).json({
+          error: 'Provide at least one valid recipient email, a subject, and message HTML.',
+        });
+        return;
+      }
+
+      const cleanAttachments: Array<{ filename: string; content: string }> = Array.isArray(
+        body.attachments
+      )
+        ? body.attachments
+            .slice(0, 3)
+            .map((att) => {
+              const a = (att || {}) as { filename?: unknown; contentBase64?: unknown };
+              const filename =
+                typeof a.filename === 'string'
+                  ? a.filename.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)
+                  : 'attachment.png';
+              const content =
+                typeof a.contentBase64 === 'string'
+                  ? a.contentBase64.replace(/^data:[^;]+;base64,/, '').trim()
+                  : '';
+              return { filename, content };
+            })
+            .filter((a) => a.filename.length > 0 && a.content.length > 16 && a.content.length < 8_000_000)
+        : [];
+
+      const cfg = await resolveWebsiteNoreplyConfig();
+      const fromName =
+        typeof body.fromName === 'string' && body.fromName.trim()
+          ? body.fromName.trim().slice(0, 80)
+          : cfg.noreplyName;
+      const fromEmail =
+        typeof body.fromEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.fromEmail.trim())
+          ? body.fromEmail.trim().toLowerCase()
+          : cfg.noreplyEmail;
+      const replyTo =
+        typeof body.replyTo === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.replyTo.trim())
+          ? body.replyTo.trim().toLowerCase()
+          : cfg.replyToEmail || undefined;
+
+      const results: Array<{ email: string; name: string; userId: string; provider: string; senderUsed: string }> = [];
+      for (const r of recipients) {
+        const sent = await dispatchSingleEmailViaResend({
+          toEmail: r.email,
+          subject,
+          htmlBody,
+          fromName,
+          fromEmail,
+          replyTo,
+          attachments: cleanAttachments,
+        });
+        results.push({
+          email: r.email,
+          name: r.name,
+          userId: r.userId,
+          provider: sent.provider,
+          senderUsed: sent.senderUsed,
+        });
+      }
+
+      res.json({
+        ok: true,
+        sentCount: results.length,
+        provider: results[0]?.provider || 'Website Noreply Archive',
+        senderAddress: results[0]?.senderUsed || `${fromName} <${fromEmail}>`,
+        results,
+      });
+    } catch (err) {
+      console.error('Bulk email dispatch error:', err);
+      res.status(500).json({ error: 'Unable to dispatch emails right now.' });
     }
   });
 
@@ -1459,6 +1823,35 @@ async function startServer() {
       }
     }
   );
+
+  app.get('/api/public/product-image/:productId', async (req: Request, res: Response) => {
+    try {
+      const pid = String(req.params.productId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const rawImg = await resolveProductPrimaryImage(pid);
+      if (!rawImg) {
+        res.status(404).end();
+        return;
+      }
+      if (rawImg.startsWith('http://') || rawImg.startsWith('https://')) {
+        res.redirect(302, rawImg);
+        return;
+      }
+      const asset = await resolveLocalEmailImageAsset(rawImg);
+      if (!asset) {
+        res.status(404).end();
+        return;
+      }
+      res
+        .status(200)
+        .set({
+          'Content-Type': asset.mimeType,
+          'Cache-Control': 'public, max-age=3600',
+        })
+        .send(Buffer.from(asset.contentBase64, 'base64'));
+    } catch {
+      res.status(404).end();
+    }
+  });
 
   fs.mkdirSync(IMPORT_DIR, { recursive: true });
   app.use('/assets/imported', express.static(IMPORT_DIR));
